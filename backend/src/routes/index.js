@@ -1,0 +1,20 @@
+import { Router } from "express";
+import authRoutes from "./auth.routes.js";
+import dashboardRoutes from "./dashboard.routes.js";
+import jiraRoutes from "./jira.routes.js";
+import runsRoutes from "./runs.routes.js";
+import projectsRoutes from "./projects.routes.js";
+import engineersRoutes from "./engineers.routes.js";
+import notificationsRoutes from "./notifications.routes.js";
+const router = Router();
+router.get("/health", (_req, res) => {
+    res.json({ status: "ok" });
+});
+router.use("/auth", authRoutes);
+router.use("/dashboard", dashboardRoutes);
+router.use("/jira", jiraRoutes);
+router.use("/runs", runsRoutes);
+router.use("/projects", projectsRoutes);
+router.use("/engineers", engineersRoutes);
+router.use("/notifications", notificationsRoutes);
+export default router;
