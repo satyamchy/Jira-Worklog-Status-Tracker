@@ -329,7 +329,7 @@ export function DevelopersPage() {
       {loading && <p className="text-sm text-slate-500">Loading developers…</p>}
       {error && <p className="text-sm text-red-600">{error}</p>}
 
-      <Table headers={["Name", "Email ID", "Project key", "Status", "Role", "Jira account ID", "Manager", "Actions"]}>
+      <Table headers={["Name", "Email ID", "Project key", "Status", "Role", "Send Email","Jira account ID", "Manager", "Actions"]}>
         {(data?.rows ?? []).map((e) => (
           <tr key={e.id} className="border-t border-slate-100">
             <td className="px-4 py-3 font-medium text-slate-900">{e.name}</td>

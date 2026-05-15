@@ -202,12 +202,12 @@ export function SuspiciousLogsPage() {
       {!loading && (
         <Table
           headers={[
-            "Project",
+            //"Project",
             "Roster developer",
-            "Jira author",
+           // "Jira author",
             "Issue key",
             "Summary",
-            "Audit date",
+            //"Audit date",
             "Worklog date",
             "Time",
             "Class",
@@ -223,26 +223,26 @@ export function SuspiciousLogsPage() {
               tabIndex={0}
               role="button"
             >
-              <td className="px-4 py-3">
+              {/* <td className="px-4 py-3">
                 <div className="text-sm font-medium text-slate-900">{log.projectName || log.projectKey || "—"}</div>
                 {log.projectKey ? (
                   <div className="mt-0.5 font-mono text-[10px] text-slate-500">{log.projectKey}</div>
                 ) : null}
-              </td>
+              </td> */}
               <td className="px-4 py-3 text-sm font-medium text-slate-900">
                 {log.matchedDeveloperName?.trim() || "—"}
               </td>
-              <td className="px-4 py-3 text-sm text-slate-700">
+              {/* <td className="px-4 py-3 text-sm text-slate-700">
                 {log.authorName || "—"}
                 {log.authorAccountId ? (
                   <div className="mt-0.5 font-mono text-[10px] text-slate-500">{log.authorAccountId}</div>
                 ) : null}
-              </td>
+              </td> */}
               <td className="px-4 py-3 font-mono text-xs">{log.issueKey || "—"}</td>
               <td className="max-w-[12rem] truncate px-4 py-3 text-sm" title={log.summary}>
                 {log.summary || "—"}
               </td>
-              <td className="whitespace-nowrap px-4 py-3 text-xs">{log.auditDate || "—"}</td>
+              {/* <td className="whitespace-nowrap px-4 py-3 text-xs">{log.auditDate || "—"}</td> */}
               <td className="whitespace-nowrap px-4 py-3 text-xs">{formatIsoDateTime(log.started)}</td>
               <td className="whitespace-nowrap px-4 py-3 text-sm">{formatSecondsAsHhMm(log.timeSpentSeconds)}</td>
               <td className="px-4 py-3">
