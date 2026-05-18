@@ -42,7 +42,27 @@ Log in with the bootstrap admin from `BOOTSTRAP_ADMIN_*` in backend `.env` (crea
 1. Test Jira with curl — see [docs/JIRA.md](docs/JIRA.md).  
 2. In the UI: **Projects** → add project (key, URL, email, API token).  
 3. **Developers** → add roster; set **Jira account ID** when you have it.  
-4. Run sync: `POST /api/v1/runs/sync-project` as admin (or use your ops trigger) with `{ "projectKey": "YOUR_KEY" }`.
+4. In **Projects**, click **Sync** (admin) for that project — sync is **manual only**.
+
+## Sync behavior
+
+Each project stores **`last_successful_sync_at`** (the sync cursor in the database).
+
+| When | What happens |
+|------|----------------|
+| **Project created** | Cursor is set to **one month ago** so the first sync can backfill recent history. |
+| **First manual sync** | Jira is queried for issues updated since that cursor; worklogs are classified and saved to `worklog_audits` and `developer_logs_status`. |
+| **After a successful sync** | Cursor is updated to **now**. |
+| **Later manual syncs** | Only changes since the last cursor are fetched (incremental). |
+
+- Sync is triggered from **Projects → Sync** or `POST /api/v1/runs/sync-project` with `{ "projectKey": "YOUR_KEY" }` (admin).  
+- The Jira window always comes from **`last_successful_sync_at`** — not a hardcoded date range.  
+- Issue search uses **200 issues per page** and follows Jira’s **`nextPageToken`** when more pages exist.  
+- Per-issue worklogs are paginated when Jira truncates embedded worklogs on the issue payload.  
+- Reminder emails are skipped during backfill runs (when syncing a wide window); incremental runs follow your email settings.
+- sync runs reminder logic for each calendar day in the batch window, not only the last day.
+
+After the first sync, **Dashboard**, **Missing Logs**, and **Suspicious Logs** show data for the backfilled period.
 
 ## Environment variables (essentials)
 

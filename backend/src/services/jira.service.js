@@ -2,6 +2,26 @@ import { env } from "../config/env.js";
 
 /** @typedef {{ baseUrl: string; email: string; apiToken: string }} JiraCredentials */
 
+/** Issues per page when searching Jira (paginated via nextPageToken). */
+export const JIRA_SEARCH_PAGE_SIZE = 200;
+
+/** Worklogs per page when fetching issue worklog endpoint. */
+const JIRA_WORKLOG_PAGE_SIZE = 100;
+
+const ISSUE_SEARCH_FIELDS = [
+  "summary",
+  "description",
+  "assignee",
+  "status",
+  "created",
+  "updated",
+  "worklog",
+  "timespent",
+  "timeestimate",
+  "timeoriginalestimate",
+  "priority"
+].join(",");
+
 export function normalizeJiraBaseUrl(url) {
   if (!url || typeof url !== "string") return "";
   let u = url.trim();
@@ -44,7 +64,6 @@ function basicAuthHeader(creds) {
 /** @param {JiraCredentials | null} creds */
 async function jiraGet(path, creds) {
   const c = resolveCredentials(creds);
-
   const response = await fetch(`${c.baseUrl}${path}`, {
     method: "GET",
     headers: {
@@ -56,20 +75,7 @@ async function jiraGet(path, creds) {
     const body = await response.text();
     throw new Error(`Jira GET failed (${response.status}): ${body}`);
   }
-  return (await response.json());
-}
-
-function extractCommentText(comment) {
-  if (!comment) return "";
-  if (typeof comment === "string") return comment;
-  const anyComment = comment;
-  const lines = [];
-  for (const node of anyComment.content ?? []) {
-    for (const child of node.content ?? []) {
-      if (child.text) lines.push(child.text);
-    }
-  }
-  return lines.join(" ").trim();
+  return await response.json();
 }
 
 function extractRichTextValue(node) {
@@ -91,118 +97,40 @@ function toSingleLine(value) {
   return value.replace(/\n/g, " ").trim();
 }
 
-/**
- * Fetch issues updated in the last ~5 days for a dynamic project key.
- * @param {string} projectKey
- * @param {number} [maxResults]
- * @param {JiraCredentials | null} [creds]
- */
-export async function fetchProjectIssuesLast1d(projectKey, maxResults = 100, creds = null) {
-  const safeProjectKey = projectKey.trim().toUpperCase();
-  if (!safeProjectKey) {
-    throw new Error("projectKey is required.");
-  }
-  const jql = encodeURIComponent(`project = "${safeProjectKey}" AND updated >= -5d ORDER BY updated DESC`);
-  const fields = [
-    "summary",
-    "description",
-    "assignee",
-    "status",
-    "created",
-    "updated",
-    "worklog",
-    "timespent",
-    "timeestimate",
-    "timeoriginalestimate",
-    "priority"
-  ].join(",");
-  console.log(`Fetching Jira issues with JQL: ${decodeURIComponent(jql)}`);
-  const path =
-    `/rest/api/3/search/jql?jql=${jql}` + `&maxResults=${maxResults}` + `&fields=${fields}`;
-  const data = await jiraGet(path, creds);
-  console.log("Fetched Jira issues: ", data.total);
-  const issues = data.issues ?? [];
-  const formattedIssues = issues.map((issue) => {
-    const issueFields = issue.fields;
-    return {
-      issueId: issue.id,
-      issueKey: issue.key,
-      summary: issueFields.summary ?? "",
-      description: toSingleLine(extractRichTextValue(issueFields.description)),
-      assignee: {
-        name: issueFields.assignee?.displayName ?? null,
-        accountId: issueFields.assignee?.accountId ?? null
-      },
-      status: issueFields.status?.name ?? null,
-      priority: issueFields.priority?.name ?? null,
-      createdAt: issueFields.created,
-      updatedAt: issueFields.updated,
-      expectedTimeSeconds: issueFields.timeoriginalestimate ?? 0,
-      actualTimeSpentSeconds: issueFields.timespent ?? 0,
-      remainingEstimateSeconds: issueFields.timeestimate ?? 0,
-      worklogs: (issueFields.worklog?.worklogs ?? []).map((log) => ({
-        worklogId: log.id,
-        author: log.author?.displayName ?? null,
-        authorAccountId: log.author?.accountId ?? null,
-        started: log.started,
-        updatedAt: log.updated ?? null,
-        timeSpentSeconds: log.timeSpentSeconds ?? 0,
-        comment:
-          typeof log.comment === "string" ? log.comment : toSingleLine(extractRichTextValue(log.comment))
-      }))
-    };
-  });
-  return formattedIssues;
+function mapRawWorklog(log) {
+  return {
+    worklogId: log.id,
+    author: log.author?.displayName ?? null,
+    authorAccountId: log.author?.accountId ?? null,
+    started: log.started,
+    updatedAt: log.updated ?? null,
+    timeSpentSeconds: log.timeSpentSeconds ?? 0,
+    comment: typeof log.comment === "string" ? log.comment : toSingleLine(extractRichTextValue(log.comment))
+  };
 }
 
-function isWithinLast24Hours(dateString) {
-  if (!dateString) return false;
-  const timestamp = new Date(dateString).getTime();
-  if (Number.isNaN(timestamp)) return false;
-  const diff = Date.now() - timestamp;
-  return diff <= 24*6 * 60 * 60 * 1000;
-}
-
-/**
- * @param {string} projectKey
- * @param {JiraCredentials | null} [creds]
- */
-export async function fetchProjectWorklogsLast1d(projectKey, creds = null) {
-  const issues = await fetchProjectIssuesLast1d(projectKey, 100, creds);
-  const todaysLogs = [];
-  for (const issue of issues) {
-    if (!issue.worklogs || !issue.worklogs.length) continue;
-    for (const worklog of issue.worklogs) {
-      if (!worklog.authorAccountId) continue;
-      if (!isWithinLast24Hours(worklog.started)) continue;
-      todaysLogs.push({
-        issueId: issue.issueId,
-        issueKey: issue.issueKey,
-        summary: issue.summary || "",
-        description: issue.description || "",
-        status: issue.status || "",
-        assigneeName: issue.assignee?.name || "",
-        assigneeAccountId: issue.assignee?.accountId || "",
-        
-        priority: issue.priority || "",
-        createdAt: issue.createdAt || "",
-        updatedAt: issue.updatedAt || "",
-       expectedTimeSeconds: issue.expectedTimeSeconds || 0,
-       actualTimeSpentSeconds: issue.actualTimeSpentSeconds || 0,
-        remainingEstimateSeconds: issue.remainingEstimateSeconds || 0,
-
-
-        worklogId: worklog.worklogId,
-        authorName: worklog.author || "",
-        authorAccountId: worklog.authorAccountId,
-        started: worklog.started,
-        updatedAt: worklog.updatedAt ?? issue.updatedAt ?? null,
-        timeSpentSeconds: worklog.timeSpentSeconds || 0,
-        comment: (worklog.comment || "").trim()
-      });
-    }
-  }
-  return todaysLogs;
+/** Normalize a Jira search API issue into our internal issue shape. */
+function formatIssueFromSearch(issue) {
+  const issueFields = issue.fields;
+  return {
+    issueId: issue.id,
+    issueKey: issue.key,
+    summary: issueFields.summary ?? "",
+    description: toSingleLine(extractRichTextValue(issueFields.description)),
+    assignee: {
+      name: issueFields.assignee?.displayName ?? null,
+      accountId: issueFields.assignee?.accountId ?? null
+    },
+    status: issueFields.status?.name ?? null,
+    priority: issueFields.priority?.name ?? null,
+    createdAt: issueFields.created,
+    updatedAt: issueFields.updated,
+    expectedTimeSeconds: issueFields.timeoriginalestimate ?? 0,
+    actualTimeSpentSeconds: issueFields.timespent ?? 0,
+    remainingEstimateSeconds: issueFields.timeestimate ?? 0,
+    worklogs: (issueFields.worklog?.worklogs ?? []).map(mapRawWorklog),
+    worklogTotal: issueFields.worklog?.total ?? (issueFields.worklog?.worklogs ?? []).length
+  };
 }
 
 function formatJiraJqlDate(iso) {
@@ -214,68 +142,91 @@ function formatJiraJqlDate(iso) {
   return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
 }
 
-/**
- * @param {string} projectKey
- * @param {string} sinceIso
- * @param {number} [maxResults]
- * @param {JiraCredentials | null} [creds]
- */
-export async function fetchProjectIssuesSince(projectKey, sinceIso, maxResults = 100, creds = null) {
+function buildUpdatedSinceJql(projectKey, sinceIso) {
   const safeProjectKey = projectKey.trim().toUpperCase();
   if (!safeProjectKey) {
     throw new Error("projectKey is required.");
   }
   const sinceJql = formatJiraJqlDate(sinceIso);
-  const jql = encodeURIComponent(`project = "${safeProjectKey}" AND updated >= "${sinceJql}" ORDER BY updated DESC`);
-  const fields = [
-    "summary",
-    "description",
-    "assignee",
-    "status",
-    "created",
-    "updated",
-    "worklog",
-    "timespent",
-    "timeestimate",
-    "timeoriginalestimate",
-    "priority"
-  ].join(",");
-  console.log(`Fetching Jira issues with JQL: ${decodeURIComponent(jql)}`);
-  const path =
-    `/rest/api/3/search/jql?jql=${jql}` + `&maxResults=${maxResults}` + `&fields=${fields}`;
-  const data = await jiraGet(path, creds);
-  console.log("Fetched Jira issues: ", data[0]);
-  const issues = data.issues ?? [];
-  return issues.map((issue) => {
-    const issueFields = issue.fields;
-    return {
-      issueId: issue.id,
-      issueKey: issue.key,
-      summary: issueFields.summary ?? "",
-      description: toSingleLine(extractRichTextValue(issueFields.description)),
-      assignee: {
-        name: issueFields.assignee?.displayName ?? null,
-        accountId: issueFields.assignee?.accountId ?? null
-      },
-      status: issueFields.status?.name ?? null,
-      priority: issueFields.priority?.name ?? null,
-      createdAt: issueFields.created,
-      updatedAt: issueFields.updated,
-      expectedTimeSeconds: issueFields.timeoriginalestimate ?? 0,
-      actualTimeSpentSeconds: issueFields.timespent ?? 0,
-      remainingEstimateSeconds: issueFields.timeestimate ?? 0,
-      worklogs: (issueFields.worklog?.worklogs ?? []).map((log) => ({
-        worklogId: log.id,
-        author: log.author?.displayName ?? null,
-        authorAccountId: log.author?.accountId ?? null,
-        started: log.started,
-        updatedAt: log.updated ?? null,
-        timeSpentSeconds: log.timeSpentSeconds ?? 0,
-        comment:
-          typeof log.comment === "string" ? log.comment : toSingleLine(extractRichTextValue(log.comment))
-      }))
-    };
-  });
+  return encodeURIComponent(`project = "${safeProjectKey}" AND updated >= "${sinceJql}" ORDER BY updated DESC`);
+}
+
+/**
+ * Fetch one page of issues from Jira search/jql.
+ * @param {string} encodedJql
+ * @param {{ nextPageToken?: string; maxResults?: number }} [opts]
+ * @param {JiraCredentials | null} [creds]
+ */
+async function searchProjectIssuesPage(encodedJql, opts = {}, creds = null) {
+  const maxResults = opts.maxResults ?? JIRA_SEARCH_PAGE_SIZE;
+  let path = `/rest/api/3/search/jql?jql=${encodedJql}&maxResults=${maxResults}&fields=${ISSUE_SEARCH_FIELDS}`;
+  if (opts.nextPageToken) {
+    path += `&nextPageToken=${encodeURIComponent(opts.nextPageToken)}`;
+  }
+  return jiraGet(path, creds);
+}
+
+/**
+ * Fetch all issues for a project updated since `sinceIso`, following nextPageToken until done.
+ * @param {string} projectKey
+ * @param {string} sinceIso
+ * @param {JiraCredentials | null} [creds]
+ */
+export async function fetchAllProjectIssuesSince(projectKey, sinceIso, creds = null) {
+  const encodedJql = buildUpdatedSinceJql(projectKey, sinceIso);
+  console.log(`[jira] Fetching issues with JQL: ${decodeURIComponent(encodedJql)}`);
+
+  const allIssues = [];
+  let nextPageToken;
+  let page = 0;
+
+  do {
+    page += 1;
+    const data = await searchProjectIssuesPage(encodedJql, { nextPageToken }, creds);
+    const batch = data.issues ?? [];
+    allIssues.push(...batch.map(formatIssueFromSearch));
+    console.log(`[jira] Issue search page ${page}: ${batch.length} issues (${allIssues.length} total so far)`);
+    nextPageToken = data.nextPageToken;
+  } while (nextPageToken);
+
+  console.log(`[jira] Fetched ${allIssues.length} issues total for ${projectKey.trim().toUpperCase()}`);
+  return allIssues;
+}
+
+/**
+ * Fetch every worklog on an issue (search results often truncate embedded worklogs).
+ * @param {string} issueId
+ * @param {JiraCredentials | null} [creds]
+ */
+export async function fetchIssueWorklogsAll(issueId, creds = null) {
+  const worklogs = [];
+  let startAt = 0;
+
+  while (true) {
+    const path = `/rest/api/3/issue/${issueId}/worklog?startAt=${startAt}&maxResults=${JIRA_WORKLOG_PAGE_SIZE}`;
+    const data = await jiraGet(path, creds);
+    const batch = data.worklogs ?? [];
+    worklogs.push(...batch.map(mapRawWorklog));
+    const total = data.total ?? worklogs.length;
+    startAt += batch.length;
+    if (startAt >= total || batch.length === 0) break;
+  }
+
+  return worklogs;
+}
+
+/**
+ * Ensure an issue has the full worklog list (paginate when Jira truncated the embed).
+ * @param {{ issueId: string; worklogs: unknown[]; worklogTotal?: number }} issue
+ * @param {JiraCredentials | null} [creds]
+ */
+async function resolveIssueWorklogs(issue, creds) {
+  const embedded = issue.worklogs ?? [];
+  const total = issue.worklogTotal ?? embedded.length;
+  if (total > embedded.length) {
+    return fetchIssueWorklogsAll(issue.issueId, creds);
+  }
+  return embedded;
 }
 
 function isAfterOrEqual(dateString, sinceIso) {
@@ -287,18 +238,22 @@ function isAfterOrEqual(dateString, sinceIso) {
 }
 
 /**
- * @param {string} projectKey
+ * Flatten issues + worklogs into batch worklog rows, filtered by sinceIso.
+ * @param {Awaited<ReturnType<typeof fetchAllProjectIssuesSince>>} issues
  * @param {string} sinceIso
  * @param {JiraCredentials | null} [creds]
  */
-export async function fetchProjectWorklogsSince(projectKey, sinceIso, creds = null) {
-  const issues = await fetchProjectIssuesSince(projectKey, sinceIso, 100, creds);
+async function flattenIssuesToWorklogs(issues, sinceIso, creds) {
   const logs = [];
+
   for (const issue of issues) {
-    if (!issue.worklogs || !issue.worklogs.length) continue;
-    for (const worklog of issue.worklogs) {
+    const worklogs = await resolveIssueWorklogs(issue, creds);
+    if (!worklogs.length) continue;
+
+    for (const worklog of worklogs) {
       if (!worklog.authorAccountId) continue;
       if (!isAfterOrEqual(worklog.started, sinceIso)) continue;
+
       logs.push({
         issueId: issue.issueId,
         issueKey: issue.issueKey,
@@ -307,14 +262,12 @@ export async function fetchProjectWorklogsSince(projectKey, sinceIso, creds = nu
         status: issue.status || "",
         assigneeName: issue.assignee?.name || "",
         assigneeAccountId: issue.assignee?.accountId || "",
-
         priority: issue.priority || "",
         createdAt: issue.createdAt || "",
         updatedAt: issue.updatedAt || "",
-       expectedTimeSeconds: issue.expectedTimeSeconds || 0,
-       actualTimeSpentSeconds: issue.actualTimeSpentSeconds || 0,
+        expectedTimeSeconds: issue.expectedTimeSeconds || 0,
+        actualTimeSpentSeconds: issue.actualTimeSpentSeconds || 0,
         remainingEstimateSeconds: issue.remainingEstimateSeconds || 0,
-
         worklogId: worklog.worklogId,
         authorName: worklog.author || "",
         authorAccountId: worklog.authorAccountId,
@@ -325,7 +278,48 @@ export async function fetchProjectWorklogsSince(projectKey, sinceIso, creds = nu
       });
     }
   }
+
   return logs;
+}
+
+/**
+ * Primary sync entry: fetch worklogs for a project since last_successful_sync_at (ISO).
+ * @param {string} projectKey
+ * @param {string} sinceIso
+ * @param {JiraCredentials | null} [creds]
+ */
+export async function fetchProjectWorklogsSince(projectKey, sinceIso, creds = null) {
+  if (!sinceIso || !String(sinceIso).trim()) {
+    throw new Error("sinceIso is required for sync (use projects.last_successful_sync_at).");
+  }
+  const issues = await fetchAllProjectIssuesSince(projectKey, sinceIso, creds);
+  const logs = await flattenIssuesToWorklogs(issues, sinceIso, creds);
+  console.log(`[jira] ${logs.length} worklogs after since ${sinceIso}`);
+  return logs;
+}
+
+/** @deprecated Debug / legacy — prefer fetchProjectWorklogsSince with sinceIso from DB. */
+export async function fetchProjectIssuesSince(projectKey, sinceIso, maxResults = JIRA_SEARCH_PAGE_SIZE, creds = null) {
+  const encodedJql = buildUpdatedSinceJql(projectKey, sinceIso);
+  const data = await searchProjectIssuesPage(encodedJql, { maxResults }, creds);
+  return (data.issues ?? []).map(formatIssueFromSearch);
+}
+
+/** @deprecated Debug only — uses fixed -31d JQL window. */
+export async function fetchProjectIssuesLast1d(projectKey, maxResults = JIRA_SEARCH_PAGE_SIZE, creds = null) {
+  const safeProjectKey = projectKey.trim().toUpperCase();
+  if (!safeProjectKey) {
+    throw new Error("projectKey is required.");
+  }
+  const jql = encodeURIComponent(`project = "${safeProjectKey}" AND updated >= -31d ORDER BY updated DESC`);
+  const data = await searchProjectIssuesPage(jql, { maxResults }, creds);
+  return (data.issues ?? []).map(formatIssueFromSearch);
+}
+
+/** @deprecated Debug only — use fetchProjectWorklogsSince in batch sync. */
+export async function fetchProjectWorklogsLast1d(projectKey, creds = null) {
+  const oneMonthAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
+  return fetchProjectWorklogsSince(projectKey, oneMonthAgo, creds);
 }
 
 /**
@@ -369,25 +363,21 @@ export async function checkProjectExists(projectKey, creds = null) {
 }
 
 /**
- * @param {number} [startAt]
- * @param {number} [maxResults]
  * @param {JiraCredentials | null} [creds]
  */
-export async function fetchAllProjects(startAt = 0, maxResults = 100, creds = null) {
+export async function fetchAllProjects(_startAt = 0, _maxResults = 100, creds = null) {
   try {
-  const path = `/rest/api/3/project/search`;
-  console.log("credentials for fetching all projects:", creds?.email);
-  const data = await jiraGet(path, creds);
-  console.log("Fetched Jira projects: ", data);
-  return {
-    total: data.total,
-    projects: data.values.map((project) => ({
-      id: project.id,
-      key: project.key,
-      name: project.name,
-      type: project.projectTypeKey
-    }))
-  };
+    const path = `/rest/api/3/project/search`;
+    const data = await jiraGet(path, creds);
+    return {
+      total: data.total,
+      projects: (data.values ?? []).map((project) => ({
+        id: project.id,
+        key: project.key,
+        name: project.name,
+        type: project.projectTypeKey
+      }))
+    };
   } catch (error) {
     console.error("Error fetching Jira projects:", error);
     return {
@@ -395,7 +385,5 @@ export async function fetchAllProjects(startAt = 0, maxResults = 100, creds = nu
       projects: [],
       error: error instanceof Error ? error.message : String(error)
     };
-    throw error;
-
   }
 }

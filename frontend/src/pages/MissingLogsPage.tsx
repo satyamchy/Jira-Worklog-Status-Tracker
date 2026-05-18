@@ -6,12 +6,12 @@ import { useAsync } from "../hooks/useAsync";
 import { fetchMissingLogNotifications, type MissingLogNotification } from "../api/notificationsApi";
 import { fetchProjectsList } from "../api/projectsEngineersApi";
 
-function emailStatusTone(status: "NOT_REQUIRED" | "SENT" | "FAILED"): "gray" | "green" | "red" {
+
+function emailStatusTone(status: "NOT_REQUIRED" | "SENT" | "FAILED" | "SKIPPED"): "gray" | "green" | "red" {
   if (status === "SENT") return "green";
   if (status === "FAILED") return "red";
-  return "gray";
+  return "gray"; // NOT_REQUIRED + SKIPPED
 }
-
 export function MissingLogsPage() {
   const [projectKey, setProjectKey] = useState("");
   const [fromDate, setFromDate] = useState("");

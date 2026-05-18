@@ -6,7 +6,7 @@ const menu = [
   { to: "/projects", label: "Projects", icon: FolderKanban },
   { to: "/developers", label: "Developers", icon: Users },
   { to: "/missing", label: "Missing Logs", icon: ClipboardList },
-  // { to: "/suspicious", label: "Suspicious Logs", icon: ShieldAlert }
+   { to: "/suspicious", label: "Suspicious Logs", icon: ShieldAlert }
 ];
 
 export function Sidebar() {

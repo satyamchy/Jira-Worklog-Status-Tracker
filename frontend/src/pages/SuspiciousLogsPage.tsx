@@ -1,4 +1,3 @@
-import clsx from "clsx";
 import { useMemo, useState } from "react";
 import { Badge } from "../components/Badge";
 import { Table } from "../components/Table";
@@ -9,12 +8,15 @@ import { fetchProjectsList } from "../api/projectsEngineersApi";
 import { formatIsoDateTime, formatSecondsAsHhMm } from "../utils/formatDuration";
 
 const CLASS_FILTERS = [
-  { id: "", label: "All" },
+  { id: "", label: "All classifications" },
   { id: "SUSPICIOUS", label: "Suspicious" },
   { id: "NO_COMMENT", label: "No comment" },
   { id: "VALID", label: "Valid" },
   { id: "LLM_ERROR", label: "LLM error" }
 ] as const;
+
+const filterSelectClass =
+  "rounded-lg border border-slate-200 px-3 py-2 text-slate-900 shadow-sm outline-none focus:border-indigo-400 focus:ring-1 focus:ring-indigo-400";
 
 function classificationTone(c: string): "green" | "yellow" | "red" | "gray" {
   if (c === "VALID") return "green";
@@ -60,10 +62,7 @@ export function SuspiciousLogsPage() {
   const total = data?.total ?? 0;
   const maxPage = Math.max(1, Math.ceil(total / pageSize));
 
-  const selectProject = (key: string) => {
-    setProjectKey(key);
-    setPage(1);
-  };
+  const hasFilters = Boolean(projectKey || auditDate || issueKey || search || classFilter);
 
   return (
     <div className="space-y-4">
@@ -75,87 +74,62 @@ export function SuspiciousLogsPage() {
         </p>
       </div>
 
-      <div className="surface-panel p-4">
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-          <div className="min-w-0 flex-1 space-y-3 lg:max-w-[50%]">
-            <div className="space-y-2">
-              <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Project</p>
-              <div className="flex flex-wrap gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => selectProject("")}
-                  className={clsx(
-                    "rounded-full border px-3 py-1.5 text-xs font-semibold transition sm:text-sm",
-                    projectKey === ""
-                      ? "border-indigo-600 bg-indigo-600 text-white shadow-sm"
-                      : "border-indigo-200/80 bg-white text-indigo-900 hover:bg-indigo-50"
-                  )}
-                >
-                  All projects
-                </button>
-                {(projectsData ?? []).map((p) => (
-                  <button
-                    key={p.id}
-                    type="button"
-                    onClick={() => selectProject(p.jiraKey)}
-                    className={clsx(
-                      "rounded-full border px-3 py-1.5 text-xs font-semibold transition sm:text-sm",
-                      projectKey === p.jiraKey
-                        ? "border-indigo-600 bg-indigo-600 text-white shadow-sm"
-                        : "border-indigo-200/80 bg-white text-indigo-900 hover:bg-indigo-50"
-                    )}
-                    title={p.jiraKey}
-                  >
-                    {p.name}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <label className="flex max-w-xs flex-col gap-1 text-xs font-semibold uppercase tracking-wide text-slate-500">
-              Audit date
-              <input
-                type="date"
-                className="rounded-lg border border-indigo-100 bg-white px-3 py-2 text-sm font-normal normal-case tracking-normal text-slate-900 shadow-sm outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200"
-                value={auditDate}
-                onChange={(e) => {
-                  setAuditDate(e.target.value);
-                  setPage(1);
-                }}
-              />
-            </label>
-          </div>
-
-          <div className="flex min-w-0 flex-1 flex-col gap-2 lg:max-w-[50%] lg:items-end">
-            <p className="text-xs font-semibold uppercase tracking-wide text-slate-500 lg:text-right">Classification</p>
-            <div className="flex flex-wrap justify-start gap-1.5 lg:justify-end">
-              {CLASS_FILTERS.map((f) => (
-                <button
-                  key={f.id || "all"}
-                  type="button"
-                  onClick={() => {
-                    setClassFilter(f.id);
-                    setPage(1);
-                  }}
-                  className={clsx(
-                    "shrink-0 rounded-full border px-3 py-1.5 text-xs font-semibold transition sm:text-sm",
-                    classFilter === f.id
-                      ? "border-indigo-600 bg-indigo-600 text-white shadow-sm"
-                      : "border-indigo-200/80 bg-white text-indigo-900 hover:bg-indigo-50"
-                  )}
-                >
-                  {f.label}
-                </button>
+      <div className="surface-panel flex flex-col gap-3 p-4">
+        <div className="flex flex-col gap-3 md:flex-row md:flex-wrap md:items-end">
+          <label className="flex min-w-[200px] flex-1 flex-col gap-1 text-sm text-slate-600">
+            Project
+            <select
+              className={filterSelectClass}
+              value={projectKey}
+              onChange={(e) => {
+                setProjectKey(e.target.value);
+                setPage(1);
+              }}
+            >
+              <option value="">All projects</option>
+              {(projectsData ?? []).map((p) => (
+                <option key={p.id} value={p.jiraKey}>
+                  {p.jiraKey} — {p.name}
+                </option>
               ))}
-            </div>
-          </div>
+            </select>
+          </label>
+          <label className="flex min-w-[180px] flex-col gap-1 text-sm text-slate-600">
+            Audit date
+            <input
+              type="date"
+              className={filterSelectClass}
+              value={auditDate}
+              onChange={(e) => {
+                setAuditDate(e.target.value);
+                setPage(1);
+              }}
+            />
+          </label>
+          <label className="flex min-w-[200px] flex-1 flex-col gap-1 text-sm text-slate-600">
+            Classification
+            <select
+              className={filterSelectClass}
+              value={classFilter}
+              onChange={(e) => {
+                setClassFilter(e.target.value);
+                setPage(1);
+              }}
+            >
+              {CLASS_FILTERS.map((f) => (
+                <option key={f.id || "all"} value={f.id}>
+                  {f.label}
+                </option>
+              ))}
+            </select>
+          </label>
         </div>
 
-        <div className="mt-4 flex flex-col gap-3 border-t border-indigo-100/80 pt-3 sm:flex-row sm:flex-wrap sm:items-end">
-          <label className="flex min-w-[140px] flex-col gap-1 text-xs font-medium text-slate-600 sm:max-w-[180px]">
+        <div className="flex flex-col gap-3 border-t border-slate-100 pt-3 sm:flex-row sm:flex-wrap sm:items-end">
+          <label className="flex min-w-[140px] flex-col gap-1 text-sm text-slate-600 sm:max-w-[180px]">
             Issue key
             <input
-              className="rounded-lg border border-indigo-100 bg-white px-3 py-2 text-sm shadow-sm outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200"
+              className={filterSelectClass}
               placeholder="SHFLR-1"
               value={issueKey}
               onChange={(e) => {
@@ -164,11 +138,11 @@ export function SuspiciousLogsPage() {
               }}
             />
           </label>
-          <label className="flex min-w-[200px] flex-[2] flex-col gap-1 text-xs font-medium text-slate-600">
+          <label className="flex min-w-[220px] flex-[2] flex-col gap-1 text-sm text-slate-600">
             Search
             <input
               type="search"
-              className="rounded-lg border border-indigo-100 bg-white px-3 py-2 text-sm shadow-sm outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200"
+              className={filterSelectClass}
               placeholder="Engineer, roster name, issue…"
               value={search}
               onChange={(e) => {
@@ -177,10 +151,10 @@ export function SuspiciousLogsPage() {
               }}
             />
           </label>
-          {(projectKey || auditDate || issueKey || search || classFilter) && (
+          {hasFilters && (
             <button
               type="button"
-              className="btn-secondary text-xs sm:mb-0.5"
+              className="btn-secondary text-sm sm:mb-0.5"
               onClick={() => {
                 setProjectKey("");
                 setAuditDate("");
@@ -201,19 +175,7 @@ export function SuspiciousLogsPage() {
 
       {!loading && (
         <Table
-          headers={[
-            //"Project",
-            "Roster developer",
-           // "Jira author",
-            "Issue key",
-            "Summary",
-            //"Audit date",
-            "Worklog date",
-            "Time",
-            "Class",
-            "Flags",
-            "Reason"
-          ]}
+          headers={["Roster developer", "Issue key", "Summary", "Worklog date", "Time", "Class", "Flags", "Reason"]}
         >
           {logs.map((log) => (
             <tr
@@ -223,26 +185,13 @@ export function SuspiciousLogsPage() {
               tabIndex={0}
               role="button"
             >
-              {/* <td className="px-4 py-3">
-                <div className="text-sm font-medium text-slate-900">{log.projectName || log.projectKey || "—"}</div>
-                {log.projectKey ? (
-                  <div className="mt-0.5 font-mono text-[10px] text-slate-500">{log.projectKey}</div>
-                ) : null}
-              </td> */}
               <td className="px-4 py-3 text-sm font-medium text-slate-900">
                 {log.matchedDeveloperName?.trim() || "—"}
               </td>
-              {/* <td className="px-4 py-3 text-sm text-slate-700">
-                {log.authorName || "—"}
-                {log.authorAccountId ? (
-                  <div className="mt-0.5 font-mono text-[10px] text-slate-500">{log.authorAccountId}</div>
-                ) : null}
-              </td> */}
               <td className="px-4 py-3 font-mono text-xs">{log.issueKey || "—"}</td>
               <td className="max-w-[12rem] truncate px-4 py-3 text-sm" title={log.summary}>
                 {log.summary || "—"}
               </td>
-              {/* <td className="whitespace-nowrap px-4 py-3 text-xs">{log.auditDate || "—"}</td> */}
               <td className="whitespace-nowrap px-4 py-3 text-xs">{formatIsoDateTime(log.started)}</td>
               <td className="whitespace-nowrap px-4 py-3 text-sm">{formatSecondsAsHhMm(log.timeSpentSeconds)}</td>
               <td className="px-4 py-3">

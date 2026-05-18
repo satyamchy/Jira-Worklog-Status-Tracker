@@ -54,6 +54,7 @@ One row per batch execution: `project_key`, timestamps, counts, `since_cursor`, 
 
 Per **developer** + **project** + **log_date**: `has_logged`, `reminder_email_status`, totals, `overall_status`.
 
+note SKIPPED = missing log but email not sent (disabled, no address, or per-developer opt-out).
 > There is no separate physical “missing_logs” table — missing logs are derived from `developer_logs_status` (and UI calls them “missing logs”).
 
 ## Migration commands

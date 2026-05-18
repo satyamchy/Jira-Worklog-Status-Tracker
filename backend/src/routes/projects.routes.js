@@ -330,7 +330,7 @@ const createProject = asyncHandler(async (req, res) => {
         project_key, project_name, name, manager_name, started_date, description,
         jira_base_url, jira_email, jira_api_token, last_successful_sync_at
       )
-      VALUES ($1, $2, $2, $3, $4, $5, $6, $7, $8, (CURRENT_TIMESTAMP - INTERVAL '1 day'))
+      VALUES ($1, $2, $2, $3, $4, $5, $6, $7, $8, (CURRENT_TIMESTAMP - INTERVAL '1 month'))
       RETURNING id,
         COALESCE(NULLIF(TRIM(project_name), ''), NULLIF(TRIM(name), '')) AS "projectName",
         project_key AS "projectKey",

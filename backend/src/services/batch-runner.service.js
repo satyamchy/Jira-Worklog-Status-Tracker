@@ -1,6 +1,6 @@
 import { env } from "../config/env.js";
 import { sendMissingLogReminderEmail } from "./email.service.js";
-import { buildJiraCredentials, fetchProjectWorklogsSince, fetchProjectWorklogsLast1d } from "./jira.service.js";
+import { buildJiraCredentials, fetchProjectWorklogsSince } from "./jira.service.js";
 import { db } from "./db.js";
 import { categorizeDescriptionWithLlm } from "./langchain-llm.service.js";
 import {
@@ -96,16 +96,17 @@ async function loadJiraCredentialsForProject(projectKey) {
 }
 
 /**
- * Send missing-log reminders for a single calendar day (latest day in batch window on daily runs).
- * Returns map "developerId:YYYY-MM-DD" -> email sent (boolean).
+ * Send missing-log reminders for one calendar day.
+ * @returns {Promise<Map<string, 'SENT' | 'FAILED' | 'SKIPPED'>>} key = `${developerId}:${logDate}`
  */
 async function sendReminderEmails(developersMissingOnDate = [], logDate) {
+  /** @type {Map<string, 'SENT' | 'FAILED' | 'SKIPPED'>} */
   const emailStatusByKey = new Map();
 
   if (!env.ENABLE_EMAIL_NOTIFICATIONS) {
     console.log("[email] notifications disabled");
     for (const dev of developersMissingOnDate) {
-      emailStatusByKey.set(`${dev.developerId}:${logDate}`, false);
+      emailStatusByKey.set(`${dev.developerId}:${logDate}`, "SKIPPED");
     }
     return emailStatusByKey;
   }
@@ -115,12 +116,12 @@ async function sendReminderEmails(developersMissingOnDate = [], logDate) {
       const key = `${dev.developerId}:${logDate}`;
       if (dev.sendEmailReminders === false) {
         console.log(`[email skipped] Reminders disabled for ${dev?.name}`);
-        emailStatusByKey.set(key, false);
+        emailStatusByKey.set(key, "SKIPPED");
         return;
       }
       if (!dev?.email) {
         console.warn(`[email skipped] Missing email for ${dev?.name}`);
-        emailStatusByKey.set(key, false);
+        emailStatusByKey.set(key, "SKIPPED");
         return;
       }
 
@@ -131,17 +132,19 @@ async function sendReminderEmails(developersMissingOnDate = [], logDate) {
           dateLabel: logDate
         });
         console.log(`[email sent] ${dev.email} (${logDate})`);
-        emailStatusByKey.set(key, true);
+        emailStatusByKey.set(key, "SENT");
       } catch (error) {
         const msg = error instanceof Error ? error.message : String(error);
         console.error(`[email failed] ${dev.email}`, msg);
-        emailStatusByKey.set(key, false);
+        emailStatusByKey.set(key, "FAILED");
       }
     })
   );
   return emailStatusByKey;
 }
-// llm integration flow for classifying worklog descriptions;
+
+
+//llm integration flow for classifying worklog descriptions;
 async function classifyEachWorklog( worklog) {
 
   // Clean description
@@ -196,13 +199,13 @@ async function classifyEachWorklog( worklog) {
    * CASE 3:
    * Medium length (7–15 words): heuristic only; LLM runs only for longer comments.
    */
-  // if (wordCount <= 15) {
-  //   return {
-  //     status: "VALID",
-  //     reason: "Description meets minimum length; detailed LLM review runs only when comment exceeds 15 words.",
-  //     flags: ["heuristic_ok"]
-  //   };
-  // }
+  if (wordCount <= 55) {
+    return {
+      status: "VALID",
+      reason: "Description meets minimum length; detailed LLM review runs only when comment exceeds 15 words.",
+      flags: ["heuristic_ok"]
+    };
+  }
 
   /**
    * CASE 4:
@@ -336,6 +339,7 @@ export async function processWorklogs(jiraWorklogs = [], context = {}) {
 
   return results;
 }
+
 async function maybeBackfillDeveloperJiraAccountId(dev, worklog) {
   const fromJira = worklog?.authorAccountId ? String(worklog.authorAccountId).trim() : "";
   if (!fromJira || !dev?.developerId) return;
@@ -453,13 +457,13 @@ async function insertDeveloperLogsStatusRecords({
       const hasAnyComment = dayLogs.some((wl) => String(wl?.comment ?? "").trim().length > 0);
       const overallStatus = !hasLogged ? "NO_LOG" : hasAnyComment ? "VALID" : "NO_COMMENT";
       const emailKey = `${dev.developerId}:${logDate}`;
+      /** @type {'NOT_REQUIRED' | 'SENT' | 'FAILED' | 'SKIPPED'} */
       const reminderEmailStatus = hasLogged
         ? "NOT_REQUIRED"
         : emailStatusByKey.has(emailKey)
-          ? emailStatusByKey.get(emailKey)
-            ? "SENT"
-            : "FAILED"
-          : "NOT_REQUIRED";
+          ? /** @type {'SENT'|'FAILED'|'SKIPPED'} */ (emailStatusByKey.get(emailKey))
+          : "SKIPPED";
+    
 
       await db.query(
         `
@@ -512,25 +516,26 @@ export async function runDailyBatch(projectName, options = {}) {
     const projectDisplayName = await getProjectDisplayName(projectKey);
     console.log(options);
     
-    const jiraWorklogs = options?.sinceIso
-      ? await fetchProjectWorklogsSince(projectKey, options.sinceIso, jiraCreds)
-      : await fetchProjectWorklogsLast1d(projectKey, jiraCreds);
+    if (!options?.sinceIso) {
+      throw new Error(
+        "sinceIso is required (set from projects.last_successful_sync_at before calling runDailyBatch)."
+      );
+    }
+    const jiraWorklogs = await fetchProjectWorklogsSince(projectKey, options.sinceIso, jiraCreds);
     console.log("jiraWorklogs count:", jiraWorklogs.length);
 
     const logDates = collectBatchLogDates(jiraWorklogs, options?.sinceIso ?? null);
-    const emailTargetDate = logDates.length ? logDates[logDates.length - 1] : new Date().toISOString().slice(0, 10);
-
     const indexes = buildWorklogAuthorIndexes(jiraWorklogs);
+
+    const emailTargetDate = logDates.length ? logDates[logDates.length - 1] : new Date().toISOString().slice(0, 10);
+    
     const developersMissingOnTargetDay = developersFromDB.filter((dev) => {
       const dayLogs = getWorklogsForDeveloper(dev, indexes).filter((wl) => worklogLogDate(wl) === emailTargetDate);
       return dayLogs.length === 0;
     });
     console.log("developers missing on", emailTargetDate, ":", developersMissingOnTargetDay.length);
 
-    const skipEmails = Boolean(options?.sinceIso);
-    const emailStatusByKey = skipEmails
-      ? new Map()
-      : await sendReminderEmails(developersMissingOnTargetDay, emailTargetDate);
+    const emailStatusByKey = await sendReminderEmails(developersMissingOnTargetDay, emailTargetDate);
 
     await insertDeveloperLogsStatusRecords({
       runId,
@@ -540,6 +545,8 @@ export async function runDailyBatch(projectName, options = {}) {
       jiraWorklogs,
       emailStatusByKey
     });
+   
+   
     const worklogs_processed = await processWorklogs(jiraWorklogs, {
       runId,
       projectKey,
@@ -562,7 +569,7 @@ export async function runDailyBatch(projectName, options = {}) {
     console.log("[batch] total developers:", developersFromDB.length);
     console.log("[batch] users with no logs on", emailTargetDate, ":", developersMissingOnTargetDay.length);
     console.log("[batch] worklogs processed:", worklogs_processed.length);
-    console.log("[processWorklogs] results sample:", worklogs_processed.slice(0, 3));
+   // console.log("[processWorklogs] results sample:", worklogs_processed.slice(0, 3));
 
     return {
       runId,

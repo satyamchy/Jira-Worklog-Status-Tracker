@@ -153,7 +153,7 @@ export async function ensureProjectsDevelopersSchema() {
       started_date DATE,
       created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
       updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-      last_successful_sync_at TIMESTAMP NOT NULL DEFAULT (CURRENT_TIMESTAMP - INTERVAL '1 day'),
+      last_successful_sync_at TIMESTAMP NOT NULL DEFAULT (CURRENT_TIMESTAMP - INTERVAL '1 month'),
       CONSTRAINT projects_project_key_upper CHECK (project_key = UPPER(TRIM(project_key)))
     )
   `);
@@ -204,12 +204,12 @@ export async function ensureProjectsDevelopersSchema() {
   await db.query(`ALTER TABLE projects ADD COLUMN IF NOT EXISTS last_successful_sync_at TIMESTAMP`);
   await db.query(`
     UPDATE projects
-    SET last_successful_sync_at = COALESCE(created_at, CURRENT_TIMESTAMP) - INTERVAL '1 day'
+    SET last_successful_sync_at = COALESCE(created_at, CURRENT_TIMESTAMP) - INTERVAL '1 month'
     WHERE last_successful_sync_at IS NULL
   `);
   await db.query(`
     ALTER TABLE projects
-    ALTER COLUMN last_successful_sync_at SET DEFAULT (CURRENT_TIMESTAMP - INTERVAL '1 day')
+    ALTER COLUMN last_successful_sync_at SET DEFAULT (CURRENT_TIMESTAMP - INTERVAL '1 month')
   `);
   await db.query(`
     ALTER TABLE projects
@@ -350,7 +350,7 @@ export async function ensureBatchTables() {
       log_date DATE NOT NULL,
       has_logged BOOLEAN NOT NULL DEFAULT false,
       reminder_email_status TEXT
-        CHECK (reminder_email_status IN ('NOT_REQUIRED', 'SENT', 'FAILED')) DEFAULT 'NOT_REQUIRED',
+        CHECK (reminder_email_status IN ('NOT_REQUIRED', 'SENT', 'FAILED', 'SKIPPED')) DEFAULT 'NOT_REQUIRED',
       total_worklogs INTEGER DEFAULT 0,
       total_time_spent_seconds INTEGER DEFAULT 0,
       overall_status TEXT
@@ -359,7 +359,15 @@ export async function ensureBatchTables() {
       UNIQUE(project_id, developer_id, log_date)
     )
   `);
-
+  await db.query(`
+    ALTER TABLE developer_logs_status
+    DROP CONSTRAINT IF EXISTS developer_logs_status_reminder_email_status_check
+  `);
+  await db.query(`
+    ALTER TABLE developer_logs_status
+    ADD CONSTRAINT developer_logs_status_reminder_email_status_check
+    CHECK (reminder_email_status IN ('NOT_REQUIRED', 'SENT', 'FAILED', 'SKIPPED'))
+  `);
   await db.query(
     `CREATE INDEX IF NOT EXISTS worklog_audits_author_date_idx ON worklog_audits(author_account_id, audit_date)`
   );

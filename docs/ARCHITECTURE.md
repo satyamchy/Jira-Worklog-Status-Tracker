@@ -43,7 +43,7 @@ Jira (issues + worklogs)
 | **Developer management** | `routes/engineers.routes.js` | Paginated roster; admin-only mutations. |
 | **Project management** | `routes/projects.routes.js` | Projects CRUD, per-project Jira credentials, create developer on project. |
 | **Jira sync engine** | `services/jira.service.js`, `routes/runs.routes.js` | Fetch issues/worklogs; `POST /runs/sync-project` runs batch. |
-| **Worklog fetching** | `fetchProjectWorklogsLast1d`, `fetchProjectWorklogsSince` | Builds flattened worklog list with issue metadata (priority, estimates, created/updated). |
+| **Worklog fetching** | `fetchProjectWorklogsSince`, `fetchAllProjectIssuesSince`, `fetchIssueWorklogsAll` | Paginated issue search + full worklogs per issue; window from `last_successful_sync_at`. |
 | **Classification engine** | `services/batch-runner.service.js` | `classifyEachWorklog` → statuses: `VALID`, `SUSPICIOUS`, `NO_COMMENT`, `LLM_ERROR`. |
 | **AI / LLM** | `services/langchain-llm.service.js`, `config/llm.js` | Optional deeper classification when enabled. |
 | **Missing logs** | `routes/notifications.routes.js` (`/missing-logs*`) | Lists `developer_logs_status`; activity grid for a developer. |

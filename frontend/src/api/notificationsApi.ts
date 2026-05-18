@@ -129,7 +129,7 @@ export type MissingLogNotification = {
   userName: string;
   email: string;
   hasLogged: boolean;
-  emailStatus: "NOT_REQUIRED" | "SENT" | "FAILED";
+  emailStatus: "NOT_REQUIRED" | "SENT" | "FAILED" | "SKIPPED";
   createdAt: string;
 };
 
