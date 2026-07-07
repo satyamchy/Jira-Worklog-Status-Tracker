@@ -3,6 +3,7 @@ import { RequireAuth } from "./components/RequireAuth";
 import { AppLayout } from "./layouts/AppLayout";
 import { LoginPage } from "./pages/LoginPage";
 import { DashboardPage } from "./pages/DashboardPage";
+import { DeveloperActivityPage } from "./pages/DeveloperActivityPage";
 import { DevelopersPage } from "./pages/DevelopersPage";
 import { MissingLogsPage } from "./pages/MissingLogsPage";
 import { ProjectsPage } from "./pages/ProjectsPage";
@@ -21,6 +22,7 @@ export default function App() {
                 <Route path="/" element={<DashboardPage />} />
                 <Route path="/projects" element={<ProjectsPage />} />
                 <Route path="/developers" element={<DevelopersPage />} />
+                <Route path="/developers/:id/activity" element={<DeveloperActivityPage />} />
                 <Route path="/engineers" element={<Navigate to="/developers" replace />} />
                 <Route path="/suspicious" element={<SuspiciousLogsPage />} />
                 <Route path="/missing" element={<MissingLogsPage />} />

@@ -92,7 +92,8 @@ export async function getDashboardMetrics(projectKeyRaw) {
     db.query(
       `
       SELECT
-        COUNT(*) FILTER (WHERE classification IN ('SUSPICIOUS', 'NO_COMMENT', 'LLM_ERROR'))::int AS suspicious,
+        COUNT(*) FILTER (WHERE classification IN ('SUSPICIOUS', 'NO_COMMENT'))::int AS suspicious,
+        COUNT(*) FILTER (WHERE classification = 'LLM_ERROR')::int AS llm_error,
         COUNT(*) FILTER (WHERE classification = 'VALID')::int AS genuine
       FROM worklog_audits wa
       WHERE wa.audit_date >= (CURRENT_DATE - INTERVAL '30 day')::date ${waCond}
@@ -145,6 +146,7 @@ export async function getDashboardMetrics(projectKeyRaw) {
   ]);
 
   const suspicious = auditSplit.rows[0]?.suspicious ?? 0;
+  const llmError = auditSplit.rows[0]?.llm_error ?? 0;
   const genuine = auditSplit.rows[0]?.genuine ?? 0;
 
   return {
@@ -159,6 +161,7 @@ export async function getDashboardMetrics(projectKeyRaw) {
       weeklyLoggedByDay: weeklyLogged.rows.map((r) => ({ day: String(r.day).trim(), count: r.count })),
       suspiciousVsGenuine: [
         { name: "Suspicious", value: suspicious, fill: "#ef4444" },
+        { name: "LLM error", value: llmError, fill: "#94a3b8" },
         { name: "Genuine", value: genuine, fill: "#22c55e" }
       ],
       projectActiveDevelopers: projectBars.rows.map((r) => ({ project: r.project, value: r.value })),

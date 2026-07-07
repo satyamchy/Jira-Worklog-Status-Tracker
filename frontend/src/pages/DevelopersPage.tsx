@@ -1,14 +1,17 @@
 import clsx from "clsx";
-import { useCallback, useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import type { Developer } from "../types/dashboard";
 import { Table } from "../components/Table";
 import { useAsync } from "../hooks/useAsync";
 import {
   createDeveloperForProjectApi,
   deleteEngineerApi,
+  fetchDeveloperPerformance,
   fetchEngineersPage,
   fetchProjectsList,
-  updateEngineerApi
+  updateEngineerApi,
+  type DeveloperPerformanceRow
 } from "../api/projectsEngineersApi";
 
 type ModalMode = "add" | "edit";
@@ -51,6 +54,7 @@ function ToggleGroup<T extends string>({
 }
 
 export function DevelopersPage() {
+  const navigate = useNavigate();
   const projectHintListId = useId();
   const [page, setPage] = useState(1);
   const [filterProjectKey, setFilterProjectKey] = useState("");
@@ -71,9 +75,25 @@ export function DevelopersPage() {
     [page, pageSize, searchQuery, filterProjectKey, filterStatus, filterRole, refreshKey]
   );
   const { data, loading, error } = useAsync(load, [page, searchQuery, filterProjectKey, filterStatus, filterRole, refreshKey]);
+  const loadPerformance = useCallback(
+    () =>
+      fetchDeveloperPerformance({
+        projectKey: filterProjectKey.trim() || undefined,
+        days: 90
+      }),
+    [filterProjectKey, refreshKey]
+  );
+  const { data: performance, loading: performanceLoading, error: performanceError } = useAsync(loadPerformance, [filterProjectKey, refreshKey]);
 
   const total = data?.total ?? 0;
   const maxPage = Math.max(1, Math.ceil(total / pageSize));
+  const performanceByDeveloperId = useMemo(() => {
+    const map = new Map<string, DeveloperPerformanceRow>();
+    for (const row of performance?.rows ?? []) {
+      map.set(row.developerId, row);
+    }
+    return map;
+  }, [performance?.rows]);
 
   const [modalMode, setModalMode] = useState<ModalMode | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -328,11 +348,49 @@ export function DevelopersPage() {
 
       {loading && <p className="text-sm text-slate-500">Loading developers…</p>}
       {error && <p className="text-sm text-red-600">{error}</p>}
+      <section className="surface-panel space-y-3 p-3">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-semibold text-slate-900">Process adherence performance</h3>
+            <p className="mt-0.5 text-xs text-slate-600">
+              Percentile brackets are based on process adherence over the last {performance?.dayCount ?? 90} days, not raw output volume.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-1.5 text-[10px] font-medium text-slate-600">
+            {performance?.startDate && performance?.endDate ? (
+              <span className="rounded-md bg-slate-50 px-2 py-0.5 ring-1 ring-slate-100">
+                {performance.startDate} - {performance.endDate}
+              </span>
+            ) : null}
+            <span className="rounded-md bg-slate-50 px-2 py-0.5 ring-1 ring-slate-100">
+              Cohort: {performance?.cohortSize ?? 0}
+            </span>
+            {!performance ? (
+              <span className="rounded-md bg-slate-50 px-2 py-0.5 text-slate-600 ring-1 ring-slate-100">Coverage pending</span>
+            ) : performance.coverage === "LIMITED" ? (
+              <span className="rounded-md bg-amber-50 px-2 py-0.5 text-amber-800 ring-1 ring-amber-100">Limited coverage</span>
+            ) : (
+              <span className="rounded-md bg-emerald-50 px-2 py-0.5 text-emerald-800 ring-1 ring-emerald-100">Normal coverage</span>
+            )}
+          </div>
+        </div>
+        {performanceLoading ? <p className="text-xs text-slate-500">Loading performance rankings…</p> : null}
+        {performanceError ? <p className="text-xs text-rose-600">{performanceError}</p> : null}
+        {performance && !performanceLoading ? (
+          <div className="grid gap-2 lg:grid-cols-3">
+            <PerformerGroup title="Top performers" rows={performance.topPerformers} tone="top" />
+            <PerformerGroup title="Average performers" rows={performance.averagePerformers} tone="average" />
+            <PerformerGroup title="Bottom performers" rows={performance.bottomPerformers} tone="bottom" />
+          </div>
+        ) : null}
+      </section>
 
-      <Table headers={["Name", "Email ID", "Project key", "Status", "Role", "Send Email","Jira account ID", "Manager", "Actions"]}>
-        {(data?.rows ?? []).map((e) => (
-          <tr key={e.id} className="border-t border-slate-100">
-            <td className="px-4 py-3 font-medium text-slate-900">{e.name}</td>
+      <Table headers={["Name", "Email ID", "Project key", "Status", "Role", "Send Email", "Jira account ID", "Manager", "Adherence", "Percentile", "Actions"]}>
+        {(data?.rows ?? []).map((e) => {
+          const perf = performanceByDeveloperId.get(e.id);
+          return (
+            <tr key={e.id} className="border-t border-slate-100">
+              <td className="px-4 py-3 font-medium text-slate-900">{e.name}</td>
             <td className="max-w-[200px] truncate px-4 py-3 text-slate-700" title={e.email}>
               {e.email}
             </td>
@@ -352,7 +410,30 @@ export function DevelopersPage() {
             <td className="max-w-[180px] truncate px-4 py-3 text-sm text-slate-700" title={e.projectManager ?? e.managerName ?? ""}>
               {e.projectManager ?? e.managerName ?? "—"}
             </td>
+            <td className="px-4 py-3">
+              {perf ? (
+                <PerformanceBadge row={perf} />
+              ) : (
+                <span className="text-xs text-slate-400">—</span>
+              )}
+            </td>
+            <td className="px-4 py-3 text-sm text-slate-700">
+              {perf ? (
+                <span title={`Rank ${perf.rank} of ${performance?.cohortSize ?? "cohort"}`}>
+                  P{perf.percentile}
+                </span>
+              ) : (
+                "—"
+              )}
+            </td>
             <td className="space-x-2 px-4 py-3">
+              <button
+                type="button"
+                className="text-sm font-medium text-slate-600 hover:text-slate-900"
+                onClick={() => navigate(`/developers/${encodeURIComponent(e.id)}/activity`, { state: { developer: e } })}
+              >
+                Activity
+              </button>
               <button type="button" className="text-sm font-medium text-indigo-600 hover:text-indigo-800" onClick={() => void openEdit(e)}>
                 Edit
               </button>
@@ -361,7 +442,8 @@ export function DevelopersPage() {
               </button>
             </td>
           </tr>
-        ))}
+          );
+        })}
       </Table>
 
       <div className="flex items-center justify-end gap-3">
@@ -503,4 +585,64 @@ export function DevelopersPage() {
       )}
     </div>
   );
+}
+
+function PerformerGroup({ title, rows, tone }: { title: string; rows: DeveloperPerformanceRow[]; tone: "top" | "average" | "bottom" }) {
+  return (
+    <div className={clsx("rounded-xl border px-3 py-2", performerGroupClasses(tone))}>
+      <p className="text-[10px] font-bold uppercase tracking-wide opacity-75">{title}</p>
+      <div className="mt-2 space-y-1.5">
+        {rows.length ? (
+          rows.map((row) => (
+            <div key={`${title}-${row.developerId}`} className="flex items-center justify-between gap-2 rounded-lg bg-white/70 px-2 py-1.5">
+              <div className="min-w-0">
+                <p className="truncate text-sm font-semibold text-slate-900">{row.name || "Unnamed developer"}</p>
+                <p className="truncate text-[11px] text-slate-500">
+                  {row.projectKey || "No project"} · Rank {row.rank} · P{row.percentile}
+                </p>
+              </div>
+              <span className="shrink-0 text-sm font-bold text-slate-900">{row.adherenceScore}</span>
+            </div>
+          ))
+        ) : (
+          <p className="text-xs text-slate-500">No performers in this cohort.</p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function performerGroupClasses(tone: "top" | "average" | "bottom"): string {
+  if (tone === "top") return "border-emerald-100 bg-emerald-50";
+  if (tone === "bottom") return "border-rose-100 bg-rose-50";
+  return "border-slate-100 bg-slate-50";
+}
+
+function PerformanceBadge({ row }: { row: DeveloperPerformanceRow }) {
+  return (
+    <div className="flex flex-col gap-1">
+      <span className={clsx("w-fit rounded-md px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide", bracketClasses(row.bracket))}>
+        {bracketLabel(row.bracket)}
+      </span>
+      <span className="text-xs font-semibold text-slate-800">{row.adherenceScore}/100</span>
+    </div>
+  );
+}
+
+function bracketLabel(bracket: DeveloperPerformanceRow["bracket"]): string {
+  if (bracket === "TOP") return "Top";
+  if (bracket === "ABOVE_AVERAGE") return "Above avg";
+  if (bracket === "AVERAGE") return "Average";
+  if (bracket === "BELOW_AVERAGE") return "Below avg";
+  if (bracket === "BOTTOM") return "Bottom";
+  return "Limited";
+}
+
+function bracketClasses(bracket: DeveloperPerformanceRow["bracket"]): string {
+  if (bracket === "TOP") return "bg-emerald-100 text-emerald-800";
+  if (bracket === "ABOVE_AVERAGE") return "bg-teal-100 text-teal-800";
+  if (bracket === "AVERAGE") return "bg-slate-100 text-slate-700";
+  if (bracket === "BELOW_AVERAGE") return "bg-orange-100 text-orange-800";
+  if (bracket === "BOTTOM") return "bg-rose-100 text-rose-800";
+  return "bg-amber-100 text-amber-800";
 }

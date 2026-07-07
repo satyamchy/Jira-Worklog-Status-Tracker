@@ -1,8 +1,9 @@
 import { env } from "../config/env.js";
+import crypto from "node:crypto";
 import { sendMissingLogReminderEmail } from "./email.service.js";
 import { buildJiraCredentials, fetchProjectWorklogsSince } from "./jira.service.js";
 import { db } from "./db.js";
-import { categorizeDescriptionWithLlm } from "./langchain-llm.service.js";
+import { categorizeDescriptionWithLlm, LLM_REVIEW_PROMPT_VERSION } from "./langchain-llm.service.js";
 import {
   buildWorklogAuthorIndexes,
   findDeveloperForWorklog,
@@ -144,96 +145,203 @@ async function sendReminderEmails(developersMissingOnDate = [], logDate) {
 }
 
 
-//llm integration flow for classifying worklog descriptions;
-async function classifyEachWorklog( worklog) {
+function createLlmUsageCounters() {
+  return {
+    llmAttempted: 0,
+    llmSucceeded: 0,
+    llmSkippedDeterministic: 0,
+    llmSkippedCache: 0,
+    llmSkippedBudget: 0,
+    llmErrored: 0
+  };
+}
 
-  // Clean description
-  const description =
-    (worklog.comment ?? "")
-      .trim();
+function countWords(value) {
+  return String(value ?? "").trim().split(/\s+/).filter(Boolean).length;
+}
 
-  // Count words
-  const wordCount =
-    description
-      .split(/\s+/)
-      .filter(Boolean)
-      .length;
+function normalizeForHash(value) {
+  return String(value ?? "").trim().replace(/\s+/g, " ");
+}
 
-  /**
-   * CASE 1:
-   * No comment
-   */
+function buildReviewHash(worklog) {
+  const payload = {
+    promptVersion: LLM_REVIEW_PROMPT_VERSION,
+    issueKey: normalizeForHash(worklog.issueKey),
+    issueSummary: normalizeForHash(worklog.summary),
+    parentIssueKey: normalizeForHash(worklog.parentIssueKey),
+    parentSummary: normalizeForHash(worklog.parentSummary),
+    comment: normalizeForHash(worklog.comment)
+  };
+  return crypto.createHash("sha256").update(JSON.stringify(payload)).digest("hex");
+}
+
+function extractTerms(...values) {
+  const stop = new Set(["the", "and", "for", "with", "from", "this", "that", "into", "ticket", "issue", "task", "work"]);
+  const terms = new Set();
+  for (const value of values) {
+    for (const token of String(value ?? "").toLowerCase().match(/[a-z0-9]+/g) ?? []) {
+      if (token.length >= 4 && !stop.has(token)) terms.add(token);
+    }
+  }
+  return terms;
+}
+
+function hasContextOverlap(comment, worklog) {
+  const commentTerms = extractTerms(comment);
+  const contextTerms = extractTerms(worklog.issueKey, worklog.summary, worklog.description, worklog.parentIssueKey, worklog.parentSummary);
+  for (const term of commentTerms) {
+    if (contextTerms.has(term)) return true;
+  }
+  return false;
+}
+
+function hasConcreteDetail(comment) {
+  const s = String(comment ?? "").toLowerCase();
+  return (
+    /\b(api|ui|bug|fix|fixed|test|tests|tested|validation|integration|deploy|deployment|query|schema|database|endpoint|component|review|meeting|debug|implemented|added|updated|created|resolved)\b/.test(s) ||
+    /[A-Z]+-\d+/.test(String(comment ?? "")) ||
+    /[\/_.-][a-z0-9]/i.test(String(comment ?? ""))
+  );
+}
+
+function isGenericComment(comment) {
+  const s = String(comment ?? "").trim().toLowerCase();
+  return /^(worked on (the )?(task|ticket|issue|story)|fixed bug|bug fix|updates?|development work|misc work|done|completed|worked on it)\.?$/.test(s);
+}
+
+async function loadCachedLlmReview(reviewHash) {
+  if (!reviewHash) return null;
+  const result = await db.query(
+    `
+    SELECT classification, reason, flags, llm_quality_score, llm_confidence, llm_alignment,
+      llm_signals, llm_model, llm_review_hash, llm_reviewed_at
+    FROM worklog_audits
+    WHERE llm_review_hash = $1
+      AND llm_reviewed_at IS NOT NULL
+      AND classification IN ('VALID', 'SUSPICIOUS')
+    ORDER BY llm_reviewed_at DESC NULLS LAST, created_at DESC
+    LIMIT 1
+  `,
+    [reviewHash]
+  );
+  const row = result.rows[0];
+  if (!row) return null;
+  return {
+    status: row.classification,
+    reason: row.reason ?? "Reused cached LLM review.",
+    flags: Array.isArray(row.flags) ? row.flags : [],
+    llmQualityScore: row.llm_quality_score,
+    llmConfidence: row.llm_confidence,
+    llmAlignment: row.llm_alignment,
+    llmSignals: Array.isArray(row.llm_signals) ? row.llm_signals : [],
+    llmModel: row.llm_model,
+    llmReviewHash: row.llm_review_hash,
+    llmReviewedAt: row.llm_reviewed_at,
+    cached: true
+  };
+}
+
+async function classifyEachWorklog(worklog, context = {}) {
+  const usage = context.llmUsage ?? createLlmUsageCounters();
+  const description = String(worklog.comment ?? "").trim();
+  const wordCount = countWords(description);
+  const reviewHash = buildReviewHash(worklog);
+  const baseReview = {
+    llmReviewHash: reviewHash,
+    llmModel: env.OPENAI_MODEL,
+    llmSignals: [],
+    llmQualityScore: null,
+    llmConfidence: null,
+    llmAlignment: null,
+    llmReviewedAt: null
+  };
+
   if (!description) {
-
+    usage.llmSkippedDeterministic += 1;
     return {
+      ...baseReview,
       status: "NO_COMMENT",
-
-      reason:
-        "Worklog comment missing.",
-
-      flags: [
-        "missing_comment"
-      ]
+      reason: "Worklog comment missing.",
+      flags: ["missing_comment", "llm_skipped", "deterministic_no_comment"]
     };
   }
 
-  /**
-   * CASE 2:
-   * Too short
-   */
-  if (wordCount < 7) {
-
+  if (wordCount < env.LLM_REVIEW_MIN_WORDS || isGenericComment(description)) {
+    usage.llmSkippedDeterministic += 1;
     return {
+      ...baseReview,
       status: "SUSPICIOUS",
-
-      reason:
-        "Description too short.",
-
-      flags: [
-        "poor_description"
-      ]
+      reason: wordCount < env.LLM_REVIEW_MIN_WORDS ? "Description too short." : "Description is too generic to review.",
+      flags: ["poor_description", "llm_skipped", wordCount < env.LLM_REVIEW_MIN_WORDS ? "too_short" : "generic_comment"]
     };
   }
 
-  /**
-   * CASE 3:
-   * Medium length (7–15 words): heuristic only; LLM runs only for longer comments.
-   */
-  if (wordCount <= 55) {
+  const confidentHeuristic = wordCount < env.LLM_REVIEW_AMBIGUOUS_MIN_WORDS && hasConcreteDetail(description) && hasContextOverlap(description, worklog);
+  if (confidentHeuristic || !env.ENABLE_LANGCHAIN_LLM) {
+    usage.llmSkippedDeterministic += 1;
+    const parentSignal = worklog.parentIssueKey || worklog.parentSummary ? [] : ["parent_context_unavailable"];
     return {
+      ...baseReview,
       status: "VALID",
-      reason: "Description meets minimum length; detailed LLM review runs only when comment exceeds 15 words.",
-      flags: ["heuristic_ok"]
+      reason: env.ENABLE_LANGCHAIN_LLM
+        ? "Comment has enough specific detail and matches ticket context."
+        : "LLM disabled; comment accepted by deterministic review.",
+      flags: ["heuristic_ok", "llm_skipped", env.ENABLE_LANGCHAIN_LLM ? "deterministic_valid" : "llm_disabled", ...parentSignal],
+      llmAlignment: hasContextOverlap(description, { issueKey: worklog.parentIssueKey, summary: worklog.parentSummary }) ? "PARENT_TICKET" : "CHILD_TICKET",
+      llmSignals: ["specific_task_named", ...parentSignal]
     };
   }
 
-  /**
-   * CASE 4:
-   * More than 10 words — optional LLM review
-   */
-  if (!env.ENABLE_LANGCHAIN_LLM) {
+  const cached = await loadCachedLlmReview(reviewHash);
+  if (cached) {
+    usage.llmSkippedCache += 1;
     return {
-      status: "VALID",
-      reason: "LLM disabled; long comment accepted without model review.",
-      flags: ["llm_skipped"]
+      ...cached,
+      flags: [...new Set([...(cached.flags ?? []), "llm_cache_hit"])],
+      llmReviewHash: reviewHash
+    };
+  }
+
+  if (usage.llmAttempted >= env.LLM_REVIEW_BATCH_LIMIT) {
+    usage.llmSkippedBudget += 1;
+    return {
+      ...baseReview,
+      status: "LLM_ERROR",
+      reason: "LLM review budget exhausted.",
+      flags: ["llm_error", "llm_budget_exhausted"]
     };
   }
 
   try {
+    usage.llmAttempted += 1;
     const llmResult = await categorizeDescriptionWithLlm({
       issueKey: worklog.issueKey,
       issueSummary: worklog.summary,
       issueDescription: worklog.description,
+      parentIssueKey: worklog.parentIssueKey,
+      parentSummary: worklog.parentSummary,
+      parentDescription: worklog.parentDescription ?? "",
+      timeSpentSeconds: worklog.timeSpentSeconds,
       description
     });
-
+    usage.llmSucceeded += 1;
     return {
-      status: llmResult.category === "SUSPICIOUS" ? "SUSPICIOUS" : "VALID",
+      status: llmResult.classification,
       reason: llmResult.reason,
-      flags: ["llm_reviewed"]
+      flags: ["llm_reviewed", ...(llmResult.signals ?? [])],
+      llmQualityScore: llmResult.qualityScore,
+      llmConfidence: llmResult.confidence,
+      llmAlignment: llmResult.alignment,
+      llmSignals: llmResult.signals ?? [],
+      llmModel: llmResult.model ?? env.OPENAI_MODEL,
+      llmReviewHash: reviewHash,
+      llmReviewedAt: new Date().toISOString()
     };
   } catch (error) {
+    usage.llmErrored += 1;
     return {
+      ...baseReview,
       status: "LLM_ERROR",
       reason: error instanceof Error ? error.message : String(error),
       flags: ["llm_error"]
@@ -253,7 +361,7 @@ export async function processWorklogs(jiraWorklogs = [], context = {}) {
        * STEP 1:
        * Classify worklog
        */
-      const classification = await classifyEachWorklog(worklog);
+      const classification = await classifyEachWorklog(worklog, context);
 
       const logDate = worklogLogDate(worklog);
       if (!logDate) {
@@ -284,6 +392,18 @@ export async function processWorklogs(jiraWorklogs = [], context = {}) {
         description:
           worklog.description,
 
+        parentIssueId:
+          worklog.parentIssueId,
+
+        parentIssueKey:
+          worklog.parentIssueKey,
+
+        parentSummary:
+          worklog.parentSummary,
+
+        ticketUrl:
+          worklog.ticketUrl,
+
         authorName:
           worklog.authorName,
 
@@ -308,10 +428,20 @@ export async function processWorklogs(jiraWorklogs = [], context = {}) {
         flags:
           classification.flags,
 
+        llmQualityScore: classification.llmQualityScore ?? null,
+        llmConfidence: classification.llmConfidence ?? null,
+        llmAlignment: classification.llmAlignment ?? null,
+        llmSignals: classification.llmSignals ?? [],
+        llmModel: classification.llmModel ?? null,
+        llmReviewHash: classification.llmReviewHash ?? null,
+        llmReviewedAt: classification.llmReviewedAt ?? null,
+
         issuePriority: worklog.priority ?? null,
         issueCreatedAt: worklog.createdAt ?? null,
         issueUpdatedAt: worklog.updatedAt ?? null,
         issueExpectedTimeSeconds: worklog.expectedTimeSeconds ?? 0,
+        issueOriginalEstimateSeconds: worklog.originalEstimateSeconds ?? worklog.expectedTimeSeconds ?? 0,
+        issueHasOriginalEstimate: Boolean(worklog.hasOriginalEstimate ?? Number(worklog.expectedTimeSeconds ?? 0) > 0),
         issueActualTimeSpentSeconds: worklog.actualTimeSpentSeconds ?? 0,
         issueRemainingEstimateSeconds: worklog.remainingEstimateSeconds ?? 0
       };
@@ -362,14 +492,18 @@ async function saveWorklogAudit(auditRecord, worklog, context = {}) {
     INSERT INTO worklog_audits (
       run_id, project_key, project_name, developer_id,
       audit_date, worklog_id, issue_id, issue_key, summary, description,
+      parent_issue_id, parent_issue_key, parent_summary, ticket_url,
       author_name, author_account_id, comment_text, started, time_spent_seconds,
       classification, reason, flags,
       issue_priority, issue_created_at, issue_updated_at,
-      issue_expected_time_seconds, issue_actual_time_spent_seconds, issue_remaining_estimate_seconds
+      issue_expected_time_seconds, issue_actual_time_spent_seconds, issue_remaining_estimate_seconds,
+      issue_original_estimate_seconds, issue_has_original_estimate,
+      llm_quality_score, llm_confidence, llm_alignment, llm_signals, llm_model, llm_review_hash, llm_reviewed_at
     )
     VALUES (
-      $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18::jsonb,
-      $19, $20::timestamptz, $21::timestamptz, $22, $23, $24
+      $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22::jsonb,
+      $23, $24::timestamptz, $25::timestamptz, $26, $27, $28, $29, $30,
+      $31, $32, $33, $34::jsonb, $35, $36, $37::timestamptz
     )
     ON CONFLICT (worklog_id, audit_date) DO UPDATE SET
       run_id = EXCLUDED.run_id,
@@ -378,6 +512,10 @@ async function saveWorklogAudit(auditRecord, worklog, context = {}) {
       developer_id = EXCLUDED.developer_id,
       summary = EXCLUDED.summary,
       description = EXCLUDED.description,
+      parent_issue_id = EXCLUDED.parent_issue_id,
+      parent_issue_key = EXCLUDED.parent_issue_key,
+      parent_summary = EXCLUDED.parent_summary,
+      ticket_url = EXCLUDED.ticket_url,
       author_name = EXCLUDED.author_name,
       author_account_id = EXCLUDED.author_account_id,
       comment_text = EXCLUDED.comment_text,
@@ -391,7 +529,16 @@ async function saveWorklogAudit(auditRecord, worklog, context = {}) {
       issue_updated_at = EXCLUDED.issue_updated_at,
       issue_expected_time_seconds = EXCLUDED.issue_expected_time_seconds,
       issue_actual_time_spent_seconds = EXCLUDED.issue_actual_time_spent_seconds,
-      issue_remaining_estimate_seconds = EXCLUDED.issue_remaining_estimate_seconds
+      issue_remaining_estimate_seconds = EXCLUDED.issue_remaining_estimate_seconds,
+      issue_original_estimate_seconds = EXCLUDED.issue_original_estimate_seconds,
+      issue_has_original_estimate = EXCLUDED.issue_has_original_estimate,
+      llm_quality_score = EXCLUDED.llm_quality_score,
+      llm_confidence = EXCLUDED.llm_confidence,
+      llm_alignment = EXCLUDED.llm_alignment,
+      llm_signals = EXCLUDED.llm_signals,
+      llm_model = EXCLUDED.llm_model,
+      llm_review_hash = EXCLUDED.llm_review_hash,
+      llm_reviewed_at = EXCLUDED.llm_reviewed_at
   `,
     [
       context.runId ?? null,
@@ -404,6 +551,10 @@ async function saveWorklogAudit(auditRecord, worklog, context = {}) {
       auditRecord.issueKey ?? null,
       auditRecord.summary ?? null,
       auditRecord.description ?? null,
+      auditRecord.parentIssueId ?? null,
+      auditRecord.parentIssueKey ?? null,
+      auditRecord.parentSummary ?? null,
+      auditRecord.ticketUrl ?? null,
       auditRecord.authorName ?? null,
       auditRecord.authorAccountId ?? null,
       auditRecord.commentText ?? null,
@@ -417,7 +568,16 @@ async function saveWorklogAudit(auditRecord, worklog, context = {}) {
       toPgTimestamptz(auditRecord.issueUpdatedAt),
       auditRecord.issueExpectedTimeSeconds ?? null,
       auditRecord.issueActualTimeSpentSeconds ?? null,
-      auditRecord.issueRemainingEstimateSeconds ?? null
+      auditRecord.issueRemainingEstimateSeconds ?? null,
+      auditRecord.issueOriginalEstimateSeconds ?? auditRecord.issueExpectedTimeSeconds ?? null,
+      Boolean(auditRecord.issueHasOriginalEstimate ?? Number(auditRecord.issueExpectedTimeSeconds ?? 0) > 0),
+      auditRecord.llmQualityScore ?? null,
+      auditRecord.llmConfidence ?? null,
+      auditRecord.llmAlignment ?? null,
+      JSON.stringify(auditRecord.llmSignals ?? []),
+      auditRecord.llmModel ?? null,
+      auditRecord.llmReviewHash ?? null,
+      toPgTimestamptz(auditRecord.llmReviewedAt)
     ]
   );
 }
@@ -547,11 +707,13 @@ export async function runDailyBatch(projectName, options = {}) {
     });
    
    
+    const llmUsage = createLlmUsageCounters();
     const worklogs_processed = await processWorklogs(jiraWorklogs, {
       runId,
       projectKey,
       projectName: projectDisplayName,
-      developers: developersFromDB
+      developers: developersFromDB,
+      llmUsage
     });
 
     await db.query(
@@ -569,6 +731,7 @@ export async function runDailyBatch(projectName, options = {}) {
     console.log("[batch] total developers:", developersFromDB.length);
     console.log("[batch] users with no logs on", emailTargetDate, ":", developersMissingOnTargetDay.length);
     console.log("[batch] worklogs processed:", worklogs_processed.length);
+    console.log("[batch] llm review usage:", llmUsage);
    // console.log("[processWorklogs] results sample:", worklogs_processed.slice(0, 3));
 
     return {
@@ -576,7 +739,8 @@ export async function runDailyBatch(projectName, options = {}) {
       projectKey,
       totalDevelopers: developersFromDB.length,
       usersWithNoLogs: developersMissingOnTargetDay.length,
-      worklogsProcessed: worklogs_processed.length
+      worklogsProcessed: worklogs_processed.length,
+      llmUsage
     };
   } catch (error) {
     const msg = error instanceof Error ? error.message : String(error);

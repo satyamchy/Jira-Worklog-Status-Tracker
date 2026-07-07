@@ -182,6 +182,12 @@ export function SuspiciousLogsPage() {
               key={log.id}
               className="cursor-pointer border-t border-slate-100 transition hover:bg-indigo-50/60"
               onClick={() => setSelected(log)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  setSelected(log);
+                }
+              }}
               tabIndex={0}
               role="button"
             >

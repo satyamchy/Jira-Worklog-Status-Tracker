@@ -7,7 +7,10 @@
     "dev": "node --watch src/server.js",
     "build": "echo \"No build step required (JavaScript project)\"",
     "start": "node src/server.js",
-    "db:migrate": "node src/db/migrate-cli.js"
+    "db:migrate": "node src/db/migrate-cli.js",
+    "worklogs:backfill-ticket-refs": "node src/db/backfill-ticket-references-cli.js",
+    "worklogs:reset-llm-error-flags": "node src/db/reset-llm-error-classifications-cli.js",
+    "worklogs:clean-resync-project": "node src/db/clean-resync-project-worklogs-cli.js"
   },
   "dependencies": {
     "@aws-sdk/client-ses": "^3.583.0",

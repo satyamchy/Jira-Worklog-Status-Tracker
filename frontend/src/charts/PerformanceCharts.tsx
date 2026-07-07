@@ -22,6 +22,7 @@ import type { DashboardChartsPayload } from "../api/dashboardApi";
 const EMPTY_WEEKLY = [{ day: "—", count: 0 }];
 const EMPTY_PIE = [
   { name: "Suspicious", value: 0, fill: "#fecaca" },
+  { name: "LLM error", value: 0, fill: "#cbd5e1" },
   { name: "Genuine", value: 0, fill: "#bbf7d0" }
 ];
 const EMPTY_BAR = [{ project: "—", value: 0 }];
@@ -64,7 +65,7 @@ export function PerformanceCharts({ charts = EMPTY_CHARTS }: Props) {
 
       <ChartCard
         title="Worklog audits"
-        subtitle="Share of audited worklogs classified as suspicious vs genuine (last 30 days). Large suspicious slice warrants review in Suspicious Logs."
+        subtitle="Share of audited worklogs classified as suspicious, LLM error, or genuine (last 30 days). LLM errors mean the review failed, not that the worklog is suspicious."
       >
         <ResponsiveContainer width="100%" height={260}>
           <PieChart>

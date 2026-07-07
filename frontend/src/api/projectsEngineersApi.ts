@@ -30,6 +30,51 @@ export type ApiEngineerRow = {
   sendEmailReminders?: boolean;
 };
 
+export type DeveloperPerformanceBracket = "TOP" | "ABOVE_AVERAGE" | "AVERAGE" | "BELOW_AVERAGE" | "BOTTOM" | "LIMITED";
+export type DeveloperPerformanceCoverage = "NORMAL" | "LIMITED";
+
+export type DeveloperPerformanceSummary = {
+  loggedDays: number;
+  missingDays: number;
+  reminderDays: number;
+  totalWorklogs: number;
+  totalTimeSpentSeconds: number;
+  validCount: number;
+  suspiciousCount: number;
+  noCommentCount: number;
+  llmErrorCount: number;
+  withEstimateWorklogs: number;
+  missingEstimateWorklogs: number;
+  estimateCoveragePercent: number;
+};
+
+export type DeveloperPerformanceRow = {
+  developerId: string;
+  name: string;
+  email: string;
+  jiraAccountId: string;
+  projectKey: string;
+  projectName: string;
+  adherenceScore: number;
+  rank: number;
+  percentile: number;
+  bracket: DeveloperPerformanceBracket;
+  summary: DeveloperPerformanceSummary;
+};
+
+export type DeveloperPerformanceResponse = {
+  startDate: string;
+  endDate: string;
+  dayCount: number;
+  cohortSize: number;
+  coverage: DeveloperPerformanceCoverage;
+  scoreBasis: "PROCESS_ADHERENCE";
+  rows: DeveloperPerformanceRow[];
+  topPerformers: DeveloperPerformanceRow[];
+  averagePerformers: DeveloperPerformanceRow[];
+  bottomPerformers: DeveloperPerformanceRow[];
+};
+
 function axiosMessage(err: unknown): string {
   if (err && typeof err === "object" && "response" in err) {
     const r = err as { response?: { data?: { message?: string } } };
@@ -236,6 +281,42 @@ export async function fetchEngineersPage(
     return {
       rows: data.rows.map(mapApiEngineerToEngineer),
       total: data.total
+    };
+  } catch (e) {
+    throw new Error(axiosMessage(e));
+  }
+}
+
+export async function fetchEngineerById(id: string): Promise<Engineer> {
+  try {
+    const { data } = await apiClient.get<ApiEngineerRow>(`/engineers/${encodeURIComponent(id)}`);
+    return mapApiEngineerToEngineer(data);
+  } catch (e) {
+    throw new Error(axiosMessage(e));
+  }
+}
+
+export async function fetchDeveloperPerformance(params: {
+  projectKey?: string;
+  days?: number;
+  fromDate?: string;
+  toDate?: string;
+} = {}): Promise<DeveloperPerformanceResponse> {
+  try {
+    const { data } = await apiClient.get<DeveloperPerformanceResponse>("/engineers/performance", {
+      params: {
+        projectKey: params.projectKey?.trim() || undefined,
+        days: params.days ?? 90,
+        fromDate: params.fromDate || undefined,
+        toDate: params.toDate || undefined
+      }
+    });
+    return {
+      ...data,
+      rows: (data.rows ?? []).map((row) => ({ ...row, developerId: String(row.developerId) })),
+      topPerformers: (data.topPerformers ?? []).map((row) => ({ ...row, developerId: String(row.developerId) })),
+      averagePerformers: (data.averagePerformers ?? []).map((row) => ({ ...row, developerId: String(row.developerId) })),
+      bottomPerformers: (data.bottomPerformers ?? []).map((row) => ({ ...row, developerId: String(row.developerId) }))
     };
   } catch (e) {
     throw new Error(axiosMessage(e));

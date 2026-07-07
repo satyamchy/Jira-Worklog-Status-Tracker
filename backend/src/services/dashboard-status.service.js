@@ -15,23 +15,31 @@ function mapClassificationToDashboard(classification, reason) {
     return { dashboardStatus: "SUSPICIOUS", reason: reason || "Worklog comment missing." };
   }
   if (classification === "LLM_ERROR") {
-    return { dashboardStatus: "SUSPICIOUS", reason: reason || "LLM review failed" };
+    return { dashboardStatus: "LLM_ERROR", reason: reason || "LLM review failed" };
   }
   return { dashboardStatus: "SUSPICIOUS", reason: reason || String(classification) };
 }
 
 function aggregateAuditsForAuthor(rows) {
+  let hasLlmError = false;
+  let llmErrorReason = "";
   let hasSuspicious = false;
   let suspiciousReason = "";
   let validReason = "Good worklog";
   for (const r of rows) {
     const m = mapClassificationToDashboard(r.classification, r.reason);
-    if (m.dashboardStatus === "SUSPICIOUS") {
+    if (m.dashboardStatus === "LLM_ERROR") {
+      hasLlmError = true;
+      if (!llmErrorReason) llmErrorReason = m.reason;
+    } else if (m.dashboardStatus === "SUSPICIOUS") {
       hasSuspicious = true;
       if (!suspiciousReason) suspiciousReason = m.reason;
     } else {
       validReason = m.reason;
     }
+  }
+  if (hasLlmError) {
+    return { dashboardStatus: "LLM_ERROR", reason: llmErrorReason || "LLM review failed" };
   }
   if (hasSuspicious) {
     return { dashboardStatus: "SUSPICIOUS", reason: suspiciousReason || "Poor description" };
@@ -66,7 +74,7 @@ export async function getDashboardEngineerStatus(projectKeyRaw, dateRaw, qRaw = 
       projectKey: projectKey || null,
       date: date || null,
       engineers: [],
-      summary: { total: 0, valid: 0, suspicious: 0, noLog: 0, noData: 0 }
+      summary: { total: 0, valid: 0, suspicious: 0, llmError: 0, noLog: 0, noData: 0 }
     };
   }
 
@@ -201,6 +209,7 @@ export async function getDashboardEngineerStatus(projectKeyRaw, dateRaw, qRaw = 
     total: engineers.length,
     valid: engineers.filter((e) => e.dashboardStatus === "VALID").length,
     suspicious: engineers.filter((e) => e.dashboardStatus === "SUSPICIOUS").length,
+    llmError: engineers.filter((e) => e.dashboardStatus === "LLM_ERROR").length,
     noLog: engineers.filter((e) => e.dashboardStatus === "NO_LOG").length,
     noData: engineers.filter((e) => e.dashboardStatus === "NO_DATA").length
   };

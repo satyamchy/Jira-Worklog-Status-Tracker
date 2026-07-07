@@ -337,7 +337,35 @@ export async function ensureBatchTables() {
       ADD COLUMN IF NOT EXISTS issue_updated_at TIMESTAMPTZ,
       ADD COLUMN IF NOT EXISTS issue_expected_time_seconds INTEGER,
       ADD COLUMN IF NOT EXISTS issue_actual_time_spent_seconds INTEGER,
-      ADD COLUMN IF NOT EXISTS issue_remaining_estimate_seconds INTEGER
+      ADD COLUMN IF NOT EXISTS issue_remaining_estimate_seconds INTEGER,
+      ADD COLUMN IF NOT EXISTS parent_issue_id TEXT,
+      ADD COLUMN IF NOT EXISTS parent_issue_key TEXT,
+      ADD COLUMN IF NOT EXISTS parent_summary TEXT,
+      ADD COLUMN IF NOT EXISTS ticket_url TEXT,
+      ADD COLUMN IF NOT EXISTS issue_original_estimate_seconds INTEGER,
+      ADD COLUMN IF NOT EXISTS issue_has_original_estimate BOOLEAN NOT NULL DEFAULT false,
+      ADD COLUMN IF NOT EXISTS llm_quality_score INTEGER,
+      ADD COLUMN IF NOT EXISTS llm_confidence INTEGER,
+      ADD COLUMN IF NOT EXISTS llm_alignment TEXT,
+      ADD COLUMN IF NOT EXISTS llm_signals JSONB NOT NULL DEFAULT '[]'::jsonb,
+      ADD COLUMN IF NOT EXISTS llm_model TEXT,
+      ADD COLUMN IF NOT EXISTS llm_review_hash TEXT,
+      ADD COLUMN IF NOT EXISTS llm_reviewed_at TIMESTAMPTZ
+  `);
+  await db.query(`
+    UPDATE worklog_audits
+    SET issue_original_estimate_seconds = COALESCE(issue_original_estimate_seconds, issue_expected_time_seconds, 0)
+    WHERE issue_original_estimate_seconds IS NULL
+  `);
+  await db.query(`
+    UPDATE worklog_audits
+    SET issue_has_original_estimate = COALESCE(issue_original_estimate_seconds, issue_expected_time_seconds, 0) > 0
+    WHERE issue_has_original_estimate IS DISTINCT FROM (COALESCE(issue_original_estimate_seconds, issue_expected_time_seconds, 0) > 0)
+  `);
+  await db.query(`
+    CREATE INDEX IF NOT EXISTS worklog_audits_llm_review_hash_idx
+    ON worklog_audits (llm_review_hash)
+    WHERE llm_review_hash IS NOT NULL
   `);
 
   await db.query(`
@@ -372,6 +400,8 @@ export async function ensureBatchTables() {
     `CREATE INDEX IF NOT EXISTS worklog_audits_author_date_idx ON worklog_audits(author_account_id, audit_date)`
   );
   await db.query(`CREATE INDEX IF NOT EXISTS worklog_audits_project_date_idx ON worklog_audits(project_key, audit_date)`);
+  await db.query(`CREATE INDEX IF NOT EXISTS worklog_audits_issue_id_idx ON worklog_audits(issue_id)`);
+  await db.query(`CREATE INDEX IF NOT EXISTS worklog_audits_issue_key_idx ON worklog_audits(issue_key)`);
 }
 
 /** Run via `npm run db:migrate` (or CI) — applies schema, backfills, and indexes. Not used on normal app startup. */
