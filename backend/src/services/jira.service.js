@@ -8,6 +8,9 @@ export const JIRA_SEARCH_PAGE_SIZE = 200;
 /** Worklogs per page when fetching issue worklog endpoint. */
 const JIRA_WORKLOG_PAGE_SIZE = 100;
 
+/** Comments per page when fetching issue comments endpoint. */
+const JIRA_COMMENT_PAGE_SIZE = 100;
+
 const ISSUE_SEARCH_FIELDS = [
   "summary",
   "description",
@@ -19,7 +22,23 @@ const ISSUE_SEARCH_FIELDS = [
   "timespent",
   "timeestimate",
   "timeoriginalestimate",
-  "priority"
+  "priority",
+  "parent"
+].join(",");
+
+const ISSUE_DETAIL_FIELDS = [
+  "summary",
+  "description",
+  "assignee",
+  "reporter",
+  "status",
+  "created",
+  "updated",
+  "timespent",
+  "timeestimate",
+  "timeoriginalestimate",
+  "priority",
+  "parent"
 ].join(",");
 
 export function normalizeJiraBaseUrl(url) {
@@ -97,6 +116,21 @@ function toSingleLine(value) {
   return value.replace(/\n/g, " ").trim();
 }
 
+function mapParentIssue(parent) {
+  if (!parent || typeof parent !== "object") {
+    return {
+      parentIssueId: null,
+      parentIssueKey: null,
+      parentSummary: null
+    };
+  }
+  return {
+    parentIssueId: parent.id ?? null,
+    parentIssueKey: parent.key ?? null,
+    parentSummary: parent.fields?.summary ?? null
+  };
+}
+
 function mapRawWorklog(log) {
   return {
     worklogId: log.id,
@@ -112,11 +146,13 @@ function mapRawWorklog(log) {
 /** Normalize a Jira search API issue into our internal issue shape. */
 function formatIssueFromSearch(issue) {
   const issueFields = issue.fields;
+  const parent = mapParentIssue(issueFields.parent);
   return {
     issueId: issue.id,
     issueKey: issue.key,
     summary: issueFields.summary ?? "",
     description: toSingleLine(extractRichTextValue(issueFields.description)),
+    ...parent,
     assignee: {
       name: issueFields.assignee?.displayName ?? null,
       accountId: issueFields.assignee?.accountId ?? null
@@ -126,11 +162,57 @@ function formatIssueFromSearch(issue) {
     createdAt: issueFields.created,
     updatedAt: issueFields.updated,
     expectedTimeSeconds: issueFields.timeoriginalestimate ?? 0,
+    originalEstimateSeconds: issueFields.timeoriginalestimate ?? 0,
+    hasOriginalEstimate: Number(issueFields.timeoriginalestimate ?? 0) > 0,
     actualTimeSpentSeconds: issueFields.timespent ?? 0,
     remainingEstimateSeconds: issueFields.timeestimate ?? 0,
     worklogs: (issueFields.worklog?.worklogs ?? []).map(mapRawWorklog),
     worklogTotal: issueFields.worklog?.total ?? (issueFields.worklog?.worklogs ?? []).length
   };
+}
+
+function formatIssueDetail(issue, creds = null) {
+  const issueFields = issue.fields ?? {};
+  const parent = mapParentIssue(issueFields.parent);
+  return {
+    issueId: issue.id,
+    issueKey: issue.key,
+    summary: issueFields.summary ?? "",
+    description: extractRichTextValue(issueFields.description).trim(),
+    status: issueFields.status?.name ?? null,
+    priority: issueFields.priority?.name ?? null,
+    createdAt: issueFields.created ?? null,
+    updatedAt: issueFields.updated ?? null,
+    expectedTimeSeconds: issueFields.timeoriginalestimate ?? 0,
+    originalEstimateSeconds: issueFields.timeoriginalestimate ?? 0,
+    hasOriginalEstimate: Number(issueFields.timeoriginalestimate ?? 0) > 0,
+    actualTimeSpentSeconds: issueFields.timespent ?? 0,
+    remainingEstimateSeconds: issueFields.timeestimate ?? 0,
+    assigneeName: issueFields.assignee?.displayName ?? null,
+    assigneeAccountId: issueFields.assignee?.accountId ?? null,
+    reporterName: issueFields.reporter?.displayName ?? null,
+    reporterAccountId: issueFields.reporter?.accountId ?? null,
+    ...parent,
+    ticketUrl: buildJiraIssueUrl(creds, issue.key)
+  };
+}
+
+function mapRawComment(comment) {
+  return {
+    id: comment.id,
+    authorName: comment.author?.displayName ?? "",
+    authorAccountId: comment.author?.accountId ?? "",
+    body: typeof comment.body === "string" ? comment.body : extractRichTextValue(comment.body).trim(),
+    created: comment.created ?? null,
+    updated: comment.updated ?? null
+  };
+}
+
+export function buildJiraIssueUrl(creds, issueKey) {
+  const key = (issueKey ?? "").trim();
+  const baseUrl = normalizeJiraBaseUrl(creds?.baseUrl ?? "");
+  if (!baseUrl || !key) return "";
+  return `${baseUrl}/browse/${encodeURIComponent(key)}`;
 }
 
 function formatJiraJqlDate(iso) {
@@ -216,6 +298,46 @@ export async function fetchIssueWorklogsAll(issueId, creds = null) {
 }
 
 /**
+ * Fetch one issue's current detail from Jira for review-time hydration.
+ * @param {string} issueIdOrKey
+ * @param {JiraCredentials | null} [creds]
+ */
+export async function fetchIssueDetail(issueIdOrKey, creds = null) {
+  const safeIssue = String(issueIdOrKey ?? "").trim();
+  if (!safeIssue) {
+    throw new Error("issueIdOrKey is required.");
+  }
+  const data = await jiraGet(`/rest/api/3/issue/${encodeURIComponent(safeIssue)}?fields=${ISSUE_DETAIL_FIELDS}`, creds);
+  return formatIssueDetail(data, resolveCredentials(creds));
+}
+
+/**
+ * Fetch every comment on an issue for review-time hydration.
+ * @param {string} issueIdOrKey
+ * @param {JiraCredentials | null} [creds]
+ */
+export async function fetchIssueCommentsAll(issueIdOrKey, creds = null) {
+  const safeIssue = String(issueIdOrKey ?? "").trim();
+  if (!safeIssue) {
+    throw new Error("issueIdOrKey is required.");
+  }
+  const comments = [];
+  let startAt = 0;
+
+  while (true) {
+    const path = `/rest/api/3/issue/${encodeURIComponent(safeIssue)}/comment?startAt=${startAt}&maxResults=${JIRA_COMMENT_PAGE_SIZE}`;
+    const data = await jiraGet(path, creds);
+    const batch = data.comments ?? [];
+    comments.push(...batch.map(mapRawComment));
+    const total = data.total ?? comments.length;
+    startAt += batch.length;
+    if (startAt >= total || batch.length === 0) break;
+  }
+
+  return comments;
+}
+
+/**
  * Ensure an issue has the full worklog list (paginate when Jira truncated the embed).
  * @param {{ issueId: string; worklogs: unknown[]; worklogTotal?: number }} issue
  * @param {JiraCredentials | null} [creds]
@@ -259,6 +381,10 @@ async function flattenIssuesToWorklogs(issues, sinceIso, creds) {
         issueKey: issue.issueKey,
         summary: issue.summary || "",
         description: issue.description || "",
+        parentIssueId: issue.parentIssueId || null,
+        parentIssueKey: issue.parentIssueKey || null,
+        parentSummary: issue.parentSummary || null,
+        ticketUrl: buildJiraIssueUrl(creds, issue.issueKey),
         status: issue.status || "",
         assigneeName: issue.assignee?.name || "",
         assigneeAccountId: issue.assignee?.accountId || "",
@@ -266,6 +392,8 @@ async function flattenIssuesToWorklogs(issues, sinceIso, creds) {
         createdAt: issue.createdAt || "",
         updatedAt: issue.updatedAt || "",
         expectedTimeSeconds: issue.expectedTimeSeconds || 0,
+        originalEstimateSeconds: issue.originalEstimateSeconds || 0,
+        hasOriginalEstimate: Boolean(issue.hasOriginalEstimate),
         actualTimeSpentSeconds: issue.actualTimeSpentSeconds || 0,
         remainingEstimateSeconds: issue.remainingEstimateSeconds || 0,
         worklogId: worklog.worklogId,

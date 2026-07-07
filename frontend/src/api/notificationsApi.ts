@@ -20,6 +20,10 @@ type WorklogApiRow = {
   issueKey: string | null;
   summary: string | null;
   description: string | null;
+  parentIssueId: string | null;
+  parentIssueKey: string | null;
+  parentSummary: string | null;
+  ticketUrl: string | null;
   authorName: string | null;
   authorAccountId: string | null;
   commentText: string | null;
@@ -28,6 +32,13 @@ type WorklogApiRow = {
   classification: string;
   reason: string | null;
   flags: string[] | null;
+  llmQualityScore: number | null;
+  llmConfidence: number | null;
+  llmAlignment: string | null;
+  llmSignals: string[] | null;
+  llmModel: string | null;
+  llmReviewHash: string | null;
+  llmReviewedAt: string | null;
   projectKey: string | null;
   projectName: string | null;
   issuePriority: string | null;
@@ -36,6 +47,8 @@ type WorklogApiRow = {
   issueExpectedTimeSeconds: number | null;
   issueActualTimeSpentSeconds: number | null;
   issueRemainingEstimateSeconds: number | null;
+  issueOriginalEstimateSeconds: number | null;
+  issueHasOriginalEstimate: boolean | null;
   developerId: number | null;
   matchedDeveloperName: string | null;
   createdAt: string;
@@ -81,9 +94,14 @@ export type WorklogNotification = {
   id: string;
   auditDate: string;
   worklogId: string;
+  issueId: string;
   issueKey: string;
   summary: string;
   description: string;
+  parentIssueId: string | null;
+  parentIssueKey: string | null;
+  parentSummary: string;
+  ticketUrl: string;
   authorName: string;
   authorAccountId: string;
   commentText: string;
@@ -92,6 +110,13 @@ export type WorklogNotification = {
   classification: string;
   reason: string;
   flags: string[];
+  llmQualityScore: number | null;
+  llmConfidence: number | null;
+  llmAlignment: string | null;
+  llmSignals: string[];
+  llmModel: string | null;
+  llmReviewHash: string | null;
+  llmReviewedAt: string | null;
   projectKey: string;
   projectName: string;
   issuePriority: string;
@@ -100,9 +125,63 @@ export type WorklogNotification = {
   issueExpectedTimeSeconds: number;
   issueActualTimeSpentSeconds: number;
   issueRemainingEstimateSeconds: number;
+  issueOriginalEstimateSeconds: number;
+  issueHasOriginalEstimate: boolean;
   developerId: string | null;
   matchedDeveloperName: string;
   createdAt: string;
+};
+
+export type WorklogTicketDetail = {
+  issueId: string;
+  issueKey: string;
+  summary: string;
+  description: string;
+  priority: string;
+  createdAt: string;
+  updatedAt: string;
+  expectedTimeSeconds: number;
+  actualTimeSpentSeconds: number;
+  remainingEstimateSeconds: number;
+  originalEstimateSeconds?: number;
+  hasOriginalEstimate?: boolean;
+  parentIssueId: string | null;
+  parentIssueKey: string | null;
+  parentSummary: string;
+  ticketUrl: string;
+  status?: string | null;
+  assigneeName?: string | null;
+  assigneeAccountId?: string | null;
+  reporterName?: string | null;
+  reporterAccountId?: string | null;
+};
+
+export type WorklogTicketWorklog = {
+  worklogId: string;
+  authorName: string;
+  authorAccountId: string;
+  started: string;
+  updatedAt: string;
+  timeSpentSeconds: number;
+  commentText: string;
+};
+
+export type WorklogTicketComment = {
+  id: string;
+  authorName: string;
+  authorAccountId: string;
+  body: string;
+  created: string | null;
+  updated: string | null;
+};
+
+export type WorklogAuditDetailResponse = {
+  audit: WorklogNotification;
+  ticket: WorklogTicketDetail;
+  worklogs: WorklogTicketWorklog[];
+  comments: WorklogTicketComment[];
+  localRelatedAudits: WorklogNotification[];
+  warnings: string[];
 };
 
 export type WorklogAuditDailyCell = {
@@ -117,6 +196,105 @@ export type WorklogAuditDailySummary = {
   startDate: string | null;
   endDate: string | null;
   cells: WorklogAuditDailyCell[];
+};
+
+export type DeveloperActivityCell = {
+  date: string;
+  hasRecord: boolean;
+  hasLogged: boolean;
+  reminderEmailStatus: "NOT_REQUIRED" | "SENT" | "FAILED" | "SKIPPED";
+  totalWorklogs: number;
+  totalTimeSpentSeconds: number;
+  overallStatus: "VALID" | "SUSPICIOUS" | "NO_COMMENT" | "NO_LOG" | string;
+  worstClassification: "SUSPICIOUS" | "NO_COMMENT" | "LLM_ERROR" | "VALID" | "NONE" | string;
+  validCount: number;
+  suspiciousCount: number;
+  noCommentCount: number;
+  llmErrorCount: number;
+  withEstimateWorklogs: number;
+  missingEstimateWorklogs: number;
+  estimateCoveragePercent: number;
+  worklogs: DeveloperActivityWorklog[];
+  activity: "LOGGED" | "SUSPICIOUS" | "NO_COMMENT" | "LLM_ERROR" | "REMINDER_NO_LOG" | "MISSING" | "NO_DATA" | string;
+};
+
+export type DeveloperActivityWorklog = {
+  id: number;
+  worklogId: string;
+  issueKey: string;
+  summary: string;
+  started: string;
+  timeSpentSeconds: number;
+  classification: string;
+  reason: string;
+  flags: string[];
+  llmQualityScore?: number | null;
+  llmConfidence?: number | null;
+  llmAlignment?: string | null;
+  llmSignals?: string[];
+  llmModel?: string | null;
+  llmReviewedAt?: string | null;
+  commentText: string;
+  hasOriginalEstimate: boolean;
+  originalEstimateSeconds: number;
+};
+
+export type DeveloperActivitySummary = {
+  loggedDays: number;
+  missingDays: number;
+  reminderDays: number;
+  totalWorklogs: number;
+  totalTimeSpentSeconds: number;
+  validCount: number;
+  suspiciousCount: number;
+  noCommentCount: number;
+  llmErrorCount: number;
+  withEstimateWorklogs: number;
+  missingEstimateWorklogs: number;
+  estimateCoveragePercent: number;
+  adherenceScore: number;
+};
+
+export type DeveloperActivityDelta = {
+  adherenceScore: number;
+  loggedDays: number;
+  missingDays: number;
+  reminderDays: number;
+  totalWorklogs: number;
+  totalTimeSpentSeconds: number;
+  validCount: number;
+  suspiciousCount: number;
+  noCommentCount: number;
+  missingEstimateWorklogs: number;
+  estimateCoveragePercent: number;
+};
+
+export type DeveloperActivityTrend = "IMPROVING" | "DECLINING" | "STABLE";
+
+export type DeveloperActivityComparisonRange = {
+  startDate: string;
+  endDate: string;
+};
+
+export type DeveloperActivityResponse = {
+  developerId: string;
+  projectKey: string;
+  projectName: string;
+  userName: string;
+  email: string;
+  jiraAccountId: string;
+  dayCount: number;
+  startDate: string | null;
+  endDate: string | null;
+  summary: DeveloperActivitySummary;
+  adherenceScore: number;
+  comparisonSummary: DeveloperActivitySummary | null;
+  comparisonAdherenceScore: number | null;
+  comparisonRange: DeveloperActivityComparisonRange | null;
+  delta: DeveloperActivityDelta | null;
+  trend: DeveloperActivityTrend;
+  reviewSignals: string[];
+  cells: DeveloperActivityCell[];
 };
 
 export type MissingLogNotification = {
@@ -152,9 +330,14 @@ function mapWorklogRow(row: WorklogApiRow): WorklogNotification {
     id: String(row.id),
     auditDate: row.auditDate,
     worklogId: row.worklogId,
+    issueId: row.issueId ?? "",
     issueKey: row.issueKey ?? "",
     summary: row.summary ?? "",
     description: row.description ?? "",
+    parentIssueId: row.parentIssueId ?? null,
+    parentIssueKey: row.parentIssueKey ?? null,
+    parentSummary: row.parentSummary ?? "",
+    ticketUrl: row.ticketUrl ?? "",
     authorName: row.authorName ?? "",
     authorAccountId: row.authorAccountId ?? "",
     commentText: row.commentText ?? "",
@@ -163,6 +346,13 @@ function mapWorklogRow(row: WorklogApiRow): WorklogNotification {
     classification: row.classification,
     reason: row.reason ?? "",
     flags: row.flags ?? [],
+    llmQualityScore: row.llmQualityScore ?? null,
+    llmConfidence: row.llmConfidence ?? null,
+    llmAlignment: row.llmAlignment ?? null,
+    llmSignals: row.llmSignals ?? [],
+    llmModel: row.llmModel ?? null,
+    llmReviewHash: row.llmReviewHash ?? null,
+    llmReviewedAt: row.llmReviewedAt ?? null,
     projectKey: row.projectKey ?? "",
     projectName: row.projectName ?? row.projectKey ?? "",
     issuePriority: row.issuePriority ?? "",
@@ -171,6 +361,8 @@ function mapWorklogRow(row: WorklogApiRow): WorklogNotification {
     issueExpectedTimeSeconds: row.issueExpectedTimeSeconds ?? 0,
     issueActualTimeSpentSeconds: row.issueActualTimeSpentSeconds ?? 0,
     issueRemainingEstimateSeconds: row.issueRemainingEstimateSeconds ?? 0,
+    issueOriginalEstimateSeconds: row.issueOriginalEstimateSeconds ?? row.issueExpectedTimeSeconds ?? 0,
+    issueHasOriginalEstimate: Boolean(row.issueHasOriginalEstimate ?? Number(row.issueExpectedTimeSeconds ?? 0) > 0),
     developerId: row.developerId != null ? String(row.developerId) : null,
     matchedDeveloperName: row.matchedDeveloperName ?? "",
     createdAt: row.createdAt
@@ -258,12 +450,52 @@ export async function fetchWorklogNotifications(
   }
 }
 
-export async function fetchWorklogAuditDetail(id: string): Promise<WorklogNotification> {
+function mapTicketDetail(ticket: WorklogAuditDetailResponse["ticket"]): WorklogTicketDetail {
+  return {
+    issueId: ticket.issueId ?? "",
+    issueKey: ticket.issueKey ?? "",
+    summary: ticket.summary ?? "",
+    description: ticket.description ?? "",
+    priority: ticket.priority ?? "",
+    createdAt: ticket.createdAt ?? "",
+    updatedAt: ticket.updatedAt ?? "",
+    expectedTimeSeconds: ticket.expectedTimeSeconds ?? 0,
+    actualTimeSpentSeconds: ticket.actualTimeSpentSeconds ?? 0,
+    remainingEstimateSeconds: ticket.remainingEstimateSeconds ?? 0,
+    originalEstimateSeconds: ticket.originalEstimateSeconds ?? ticket.expectedTimeSeconds ?? 0,
+    hasOriginalEstimate: Boolean(ticket.hasOriginalEstimate ?? Number(ticket.expectedTimeSeconds ?? 0) > 0),
+    parentIssueId: ticket.parentIssueId ?? null,
+    parentIssueKey: ticket.parentIssueKey ?? null,
+    parentSummary: ticket.parentSummary ?? "",
+    ticketUrl: ticket.ticketUrl ?? "",
+    status: ticket.status ?? null,
+    assigneeName: ticket.assigneeName ?? null,
+    assigneeAccountId: ticket.assigneeAccountId ?? null,
+    reporterName: ticket.reporterName ?? null,
+    reporterAccountId: ticket.reporterAccountId ?? null
+  };
+}
+
+export async function fetchWorklogAuditDetail(id: string): Promise<WorklogAuditDetailResponse> {
   try {
-    const { data } = await apiClient.get<WorklogApiRow>("/notifications/worklogs/detail", {
+    const { data } = await apiClient.get<{
+      audit: WorklogApiRow;
+      ticket: WorklogTicketDetail;
+      worklogs: WorklogTicketWorklog[];
+      comments: WorklogTicketComment[];
+      localRelatedAudits: WorklogApiRow[];
+      warnings: string[];
+    }>("/notifications/worklogs/detail", {
       params: { id }
     });
-    return mapWorklogRow(data);
+    return {
+      audit: mapWorklogRow(data.audit),
+      ticket: mapTicketDetail(data.ticket),
+      worklogs: data.worklogs ?? [],
+      comments: data.comments ?? [],
+      localRelatedAudits: (data.localRelatedAudits ?? []).map(mapWorklogRow),
+      warnings: data.warnings ?? []
+    };
   } catch (e) {
     throw new Error(axiosMessage(e));
   }
@@ -321,6 +553,66 @@ export async function fetchDeveloperMissingActivity(params: {
       }
     });
     return data;
+  } catch (e) {
+    throw new Error(axiosMessage(e));
+  }
+}
+
+export async function fetchDeveloperActivity(params: {
+  developerId: string;
+  projectKey: string;
+  days?: number;
+  fromDate?: string;
+  toDate?: string;
+  compare?: boolean;
+}): Promise<DeveloperActivityResponse> {
+  try {
+    const { data } = await apiClient.get<DeveloperActivityResponse>("/notifications/developer-activity", {
+      params: {
+        developerId: params.developerId,
+        projectKey: params.projectKey,
+        days: params.days ?? 90,
+        fromDate: params.fromDate || undefined,
+        toDate: params.toDate || undefined,
+        compare: params.compare === undefined ? undefined : String(params.compare)
+      }
+    });
+    const fallbackSummary: DeveloperActivitySummary = {
+      loggedDays: 0,
+      missingDays: 0,
+      reminderDays: 0,
+      totalWorklogs: 0,
+      totalTimeSpentSeconds: 0,
+      validCount: 0,
+      suspiciousCount: 0,
+      noCommentCount: 0,
+      llmErrorCount: 0,
+      withEstimateWorklogs: 0,
+      missingEstimateWorklogs: 0,
+      estimateCoveragePercent: 0,
+      adherenceScore: 0
+    };
+    const summary = data.summary ?? fallbackSummary;
+    return {
+      ...data,
+      developerId: String(data.developerId),
+      cells: (data.cells ?? []).map((cell) => ({
+        ...cell,
+        worklogs: (cell.worklogs ?? []).map((log) => ({
+          ...log,
+          flags: log.flags ?? [],
+          llmSignals: log.llmSignals ?? []
+        }))
+      })),
+      summary,
+      adherenceScore: data.adherenceScore ?? summary.adherenceScore ?? 0,
+      comparisonSummary: data.comparisonSummary ?? null,
+      comparisonAdherenceScore: data.comparisonAdherenceScore ?? null,
+      comparisonRange: data.comparisonRange ?? null,
+      delta: data.delta ?? null,
+      trend: data.trend ?? "STABLE",
+      reviewSignals: data.reviewSignals ?? []
+    };
   } catch (e) {
     throw new Error(axiosMessage(e));
   }

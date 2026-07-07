@@ -30,6 +30,11 @@ const schema = z.object({
     OPENAI_API_KEY: z.string().optional(),
     OPENAI_MODEL: z.string().default("gpt-4o-mini"),
     OPENAI_TEMPERATURE: z.coerce.number().default(0),
+    LLM_REVIEW_MAX_INPUT_CHARS: z.coerce.number().int().positive().default(6000),
+    LLM_REVIEW_BATCH_LIMIT: z.coerce.number().int().nonnegative().default(200),
+    LLM_REVIEW_TIMEOUT_MS: z.coerce.number().int().positive().default(20000),
+    LLM_REVIEW_MIN_WORDS: z.coerce.number().int().positive().default(7),
+    LLM_REVIEW_AMBIGUOUS_MIN_WORDS: z.coerce.number().int().positive().default(20),
     DAILY_BATCH_CRON: z.string().default("0 19 * * *"),
     DEFAULT_USER_TIMEZONE: z.string().default("Asia/Kolkata"),
     /** First-run admin when no `admin` exists (override in production). */
